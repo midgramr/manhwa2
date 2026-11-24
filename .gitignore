@@ -1,2 +1,4 @@
 tests/
-models/
+data/
+
+__pycache__/
