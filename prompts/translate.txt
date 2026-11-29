@@ -1,4 +1,8 @@
-@sample.txt contains a manhwa chapter in Spanish, where each line is separate thought, speech, narration, etc. bubble.
+<text>
+{text}
+</text>
+
+The provided text contains a manhwa chapter in a non-English language, where each line is separate thought, speech, narration, etc. bubble.
 
 Things to be aware of:
 
@@ -18,5 +22,7 @@ Use context clues to deduce:
 - Who is talking (most scenes involve 2 or more characters talking to each other)
 - Whether a bubble is a thought, speech, or narration bubble
 - Idioms that may not have a direct English equivalent; in these cases try your best to find the closest English equivalent. You may need to reword or change the semantics slightly.
+- Sometimes a direct translation to English may sound awkward or out-of-place. In those cases, change the semantics slightly to make it sound more natural
 
-Output your translation to @sample-translated.txt
+Output only your translation without any additional text. Reply in the same format as the input text:
+
