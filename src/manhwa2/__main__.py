@@ -6,6 +6,7 @@ from manhwa2.pipeline import (
     download_panels,
     parse_bubbles,
     patch_panel,
+    save_pdf,
     translate_chapter,
 )
 
@@ -24,8 +25,7 @@ def main() -> None:
     panels = patch_panel(parsed.panels, translations)
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    for index, panel in enumerate(panels):
-        panel.save(OUTPUT_DIR / f"{index:03d}-patched.png")
+    save_pdf(panels)
 
 
 if __name__ == "__main__":

@@ -1,1 +1,1 @@
-Decide whether the image is a comic bubble (speech, thought, narration, exclamation, etc.). If it is, parse the text inside it. Respond with JSON containing "is_bubble" (boolean) and "parsed_text" (the parsed text when is_bubble is true, otherwise an empty string).
+Decide whether the image is a comic bubble (speech, thought, narration, exclamation, etc.). If it is, parse the text inside it. Respond with JSON containing "is_bubble" (boolean) and "parsed_text" (the parsed text when is_bubble is true, otherwise an empty string). Do not include any newlines in the parsed text.

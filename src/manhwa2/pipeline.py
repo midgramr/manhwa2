@@ -30,6 +30,7 @@ PROMPT_PATH = ROOT / "prompts" / "translate.txt"
 VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
 DATA_DIR = ROOT / "data"
 OUTPUT_DIR = DATA_DIR / "patched_inputs"
+PDF_PATH = DATA_DIR / "chapter.pdf"
 
 # model1: bounding boxes on arbitrarily tall panels
 # model2: exact pixel masks, only accurate at ~1280px tall inputs
@@ -55,7 +56,7 @@ VLM_MODEL = "deepseek/deepseek-v4.1-flash"
 VLM_PROMPT = (ROOT / "prompts" / "parse.txt").read_text().strip()
 
 
-DEFAULT_FONT_SIZE = 22
+DEFAULT_FONT_SIZE = 20
 SHRINK_FACTOR = 0.90
 
 _MODEL_CACHE: dict[str, YOLO] = {}
@@ -131,7 +132,9 @@ def crop_bubbles(segment: Image.Image) -> list[dict]:
         list[Results],
         model.predict(source=segment, conf=MASK_CONF, imgsz=MASK_IMGSZ, device=DEVICE)
     )[0]
-    return [item for item in result.summary() if item["name"] == "text"]
+    texts = [item for item in result.summary() if item["name"] == "text"]
+    texts.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
+    return texts
 
 
 def parse_text(image: Image.Image) -> BubbleResult:
@@ -154,6 +157,7 @@ def parse_text(image: Image.Image) -> BubbleResult:
                 }
             ],
             provider={"require_parameters": True},
+            reasoning_effort="low",
             response_format=ChatFormatJSONSchemaConfig(
                 type="json_schema",
                 json_schema=ChatJSONSchemaConfig(
@@ -577,3 +581,17 @@ def patch_panel(panels: list[Panel], translations: list[str]) -> list[Image.Imag
         patched_panels.append(patched)
 
     return patched_panels
+
+
+def save_pdf(panels: list[Image.Image], path: Path = PDF_PATH) -> None:
+    """Write every patched panel into a single PDF, one page per panel, in order."""
+    if not panels:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    panels[0].save(
+        path,
+        format="PDF",
+        save_all=True,
+        append_images=panels[1:],
+        resolution=150.0,
+    )
