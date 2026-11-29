@@ -1,6 +1,7 @@
 """Comic-bubble OCR and text-replacement pipeline."""
 
 import base64
+import json
 import os
 import urllib.request
 from collections import Counter
@@ -20,12 +21,13 @@ from ultralytics import YOLO
 from ultralytics.engine.results import Results
 
 from manhwa2.helpers import UnionFind
-from manhwa2.types import BubbleResult, Panel, ParseResult, Segment
+from manhwa2.types import BubbleResult, Panel, ParseResult, Segment, TranslationResult
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 MODELS_DIR = ROOT / "models"
 FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
 PROMPT_PATH = ROOT / "prompts" / "translate.txt"
+VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
 DATA_DIR = ROOT / "data"
 OUTPUT_DIR = DATA_DIR / "patched_inputs"
 
@@ -38,7 +40,7 @@ SECTION_HEIGHT = 1280
 BOX_CONF = 0.75
 BOX_IMGSZ = 1024
 MASK_CONF = 0.75
-MASK_IMGSZ = 1280
+MASK_IMGSZ = 640
 
 # best available accelerator
 if torch.cuda.is_available():
@@ -53,7 +55,7 @@ VLM_MODEL = "deepseek/deepseek-v4.1-flash"
 VLM_PROMPT = (ROOT / "prompts" / "parse.txt").read_text().strip()
 
 
-DEFAULT_FONT_SIZE = 24
+DEFAULT_FONT_SIZE = 22
 SHRINK_FACTOR = 0.90
 
 _MODEL_CACHE: dict[str, YOLO] = {}
@@ -216,13 +218,18 @@ def parse_bubbles(images: list[Image.Image]) -> ParseResult:
 def translate_chapter(texts: list[str]) -> list[str]:
     """Translate a whole chapter in one request, one bubble per line.
 
-    Bubbles are joined with blank lines to match translate.txt's input format;
-    the model returns the same number of lines in the same order.
+    The chapter is sent as a JSON object with a single `lines` array; the
+    response schema fixes minItems/maxItems to the input length so the model
+    returns exactly the same number of lines, in the same order.
     """
     template = PROMPT_PATH.read_text()
-    prompt = template.replace("{text}", "\n\n".join(text.strip() for text in texts))
+    prompt = template.format(text=json.dumps({"lines": texts}, ensure_ascii=False))
 
-    # TODO: add verifier model to double check translation
+    schema = TranslationResult.model_json_schema()
+    lines = schema["properties"]["lines"]
+    lines["minItems"] = len(texts)
+    lines["maxItems"] = len(texts)
+
     with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
         response = client.chat.send(
             model=VLM_MODEL,
@@ -230,13 +237,57 @@ def translate_chapter(texts: list[str]) -> list[str]:
             provider={"require_parameters": True},
             reasoning_effort="high",
             temperature=0,
+            response_format=ChatFormatJSONSchemaConfig(
+                type="json_schema",
+                json_schema=ChatJSONSchemaConfig(
+                    name="chapter_translation",
+                    strict=True,
+                    schema_=schema,
+                ),
+            ),
         )
     content = cast(str, response.choices[0].message.content)
+    result = TranslationResult.model_validate_json(content)
+
+    translation = [line.translation for line in result.lines]
 
     print("raw:", "\n\n".join(texts), sep='\n')
-    print("translated:", content, sep='\n')
-    translations = content.split("\n\n")
-    return translations
+    print("translated:", "\n\n".join(translation), sep='\n')
+    return translation
+
+
+def verify_translation(texts: list[str], result: TranslationResult) -> TranslationResult:
+    """Send the source text and a proposed translation to the VLM for a
+    line-by-line faithfulness check, returning the corrected result."""
+    template = VERIFY_PROMPT_PATH.read_text()
+    prompt = template.format(
+        original=json.dumps({"lines": texts}, ensure_ascii=False),
+        translated=result.model_dump_json(),
+    )
+
+    schema = TranslationResult.model_json_schema()
+    lines = schema["properties"]["lines"]
+    lines["minItems"] = len(texts)
+    lines["maxItems"] = len(texts)
+
+    with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
+        response = client.chat.send(
+            model=VLM_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            provider={"require_parameters": True},
+            reasoning_effort="high",
+            temperature=0,
+            response_format=ChatFormatJSONSchemaConfig(
+                type="json_schema",
+                json_schema=ChatJSONSchemaConfig(
+                    name="chapter_verification",
+                    strict=True,
+                    schema_=schema,
+                ),
+            ),
+        )
+    content = cast(str, response.choices[0].message.content)
+    return TranslationResult.model_validate_json(content)
 
 
 def shrink_polygon(points, factor=SHRINK_FACTOR):

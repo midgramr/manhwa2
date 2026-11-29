@@ -1,0 +1,24 @@
+{original}
+
+{translated}
+
+The first JSON object is the original chapter text: a `lines` array where each entry is one bubble of a manhwa chapter in its source language.
+
+The second JSON object is a proposed English translation of that chapter: a `lines` array where each entry has `translation`, one entry per source line in the same order.
+
+Your job is to verify the translation line by line against the original and correct any mistakes. For each source line, check that the translation:
+
+- Preserves the meaning. Flag added, dropped, or invented content, and meaning that drifts too far from the source.
+- Does not omit or merge lines. There must be exactly one output line per source line, in the same order, with the same line separation retained.
+- Reads naturally in English. Awkward-but-accurate phrasing may be smoothed, but only without changing the meaning.
+- Handles idioms and untranslatable phrases sensibly. A close English equivalent is acceptable; a semantic change that loses the original intent is not.
+- Corrects source-language quirks. The source may have missing accents, incorrect spelling, or missing capitalization; infer the intended meaning rather than propagating the error.
+- Keeps proper nouns consistent. Names without an English equivalent should be transliterated once and reused identically across every line.
+
+Context matters: speech, thought, and narration bubbles may be interleaved, and scenes may shift without delineation. Use surrounding lines and the overall story to judge whether a translation is faithful.
+
+Reply with a JSON object of the same shape as the translated input, where each entry in `lines` is an object with these keys:
+
+- `translation`: the verified English translation, corrected if needed and otherwise unchanged
+
+The `lines` array must contain exactly the same number of entries as the original, in the same order. Only change a line when it is genuinely unfaithful or incorrect; leave correct lines exactly as they are. Output only the JSON object without any additional text.

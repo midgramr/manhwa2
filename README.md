@@ -21,3 +21,4 @@ Ideas for future improvement:
 - Different bubble types have different fonts; emphasized text should have different styling (e.g. bold, italic) -> clustering model
 - Batch GPU inferences for speed
 - Train better bubble-detection model from ground up
+- Handle missing glyphs in Anime Ace font

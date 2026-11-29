@@ -2,7 +2,7 @@
 {text}
 </text>
 
-The provided text contains a manhwa chapter in a non-English language, where each line is separate thought, speech, narration, etc. bubble.
+The provided text is a JSON object with a single `lines` array, where each entry is one bubble of a manhwa chapter in a non-English language (a separate thought, speech, narration, etc.).
 
 Things to be aware of:
 
@@ -11,7 +11,8 @@ Things to be aware of:
 - The text may include proper nouns that do not have an English or Spanish equivalent
 - The text may have idioms in Spanish that do not have a direct English equivalent
 - Thought, speech, and narration bubbles may be interleaved without any clear delineation
-- The chapter may have multiple scenes involving different characters or story context without clear delineation
+- The chapter may have multiple scenes involving different characters or story context without clear delineation; infer who is talking and use that to inform your translation
+- Use hyphens in place of em-dashes
 
 Your job is to accurately translate the chapter into English while taking context clues from surrounding bubbles (and the overall story) into account to inform your translation. Retain any line separation from the source (do no collapse lines together in the translation).
 
@@ -24,5 +25,9 @@ Use context clues to deduce:
 - Idioms that may not have a direct English equivalent; in these cases try your best to find the closest English equivalent. You may need to reword or change the semantics slightly.
 - Sometimes a direct translation to English may sound awkward or out-of-place. In those cases, change the semantics slightly to make it sound more natural
 
-Output only your translation without any additional text. Reply in the same format as the input text:
+Reply with a JSON object of the same shape as the input, where each entry in `lines` is an object with these keys:
+
+- `translation`: the English translation of the line
+
+The `lines` array must contain exactly the same number of entries as the input, in the same order. Output only the JSON object without any additional text.
 
