@@ -29,7 +29,7 @@ FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
 PROMPT_PATH = ROOT / "prompts" / "translate.txt"
 VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
 DATA_DIR = ROOT / "data"
-OUTPUT_DIR = DATA_DIR / "patched_inputs"
+CROP_DIR = DATA_DIR / "crops"
 PDF_PATH = DATA_DIR / "chapter.pdf"
 
 # model1: bounding boxes on arbitrarily tall panels
@@ -42,6 +42,7 @@ BOX_CONF = 0.75
 BOX_IMGSZ = 1024
 MASK_CONF = 0.75
 MASK_IMGSZ = 640
+MASK_BATCH = 16
 
 # best available accelerator
 if torch.cuda.is_available():
@@ -52,7 +53,7 @@ else:
     DEVICE = "cpu"
 print("Inference device:", DEVICE)
 
-VLM_MODEL = "deepseek/deepseek-v4.1-flash"
+VLM_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 VLM_PROMPT = (ROOT / "prompts" / "parse.txt").read_text().strip()
 
 
@@ -125,22 +126,30 @@ def segment_panel(image: Image.Image) -> list[Image.Image]:
     return sections
 
 
-def crop_bubbles(segment: Image.Image) -> list[dict]:
-    """Run the mask model on a section and return its text detections."""
+def crop_bubbles(segments: list[Image.Image]) -> list[list[dict]]:
+    """Run the mask model on a batch of sections and return text detections per section."""
     model = load_model(MASK_MODEL)
-    result = cast(
+    results = cast(
         list[Results],
-        model.predict(source=segment, conf=MASK_CONF, imgsz=MASK_IMGSZ, device=DEVICE)
-    )[0]
-    texts = [item for item in result.summary() if item["name"] == "text"]
-    texts.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
-    return texts
+        model.predict(source=segments, conf=MASK_CONF, imgsz=MASK_IMGSZ, device=DEVICE)
+    )
+    batches = []
+    for result in results:
+        texts = [item for item in result.summary() if item["name"] == "text"]
+        texts.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
+        batches.append(texts)
+    return batches
 
 
 def parse_text(image: Image.Image) -> BubbleResult:
     """Send a crop to the VLM and return its bubble verdict and parsed text."""
+
     buf = BytesIO()
-    image.save(buf, format="PNG")
+    big = image.resize(
+        (image.width * 2, image.height * 2),
+        Image.Resampling.LANCZOS
+    )
+    big.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode()
     image_url = f"data:image/png;base64,{b64}"
 
@@ -157,7 +166,10 @@ def parse_text(image: Image.Image) -> BubbleResult:
                 }
             ],
             provider={"require_parameters": True},
+            presence_penalty=1.5,
             reasoning_effort="low",
+            temperature=0.3,
+            top_p=0.95,
             response_format=ChatFormatJSONSchemaConfig(
                 type="json_schema",
                 json_schema=ChatJSONSchemaConfig(
@@ -166,7 +178,6 @@ def parse_text(image: Image.Image) -> BubbleResult:
                     schema_=BubbleResult.model_json_schema(),
                 ),
             ),
-            temperature=0,
         )
     content = cast(str, response.choices[0].message.content)
     return BubbleResult.model_validate_json(content)
@@ -182,19 +193,41 @@ def parse_bubbles(images: list[Image.Image]) -> ParseResult:
     texts: list[str] = []
     panels: list[Panel] = []
 
+    # Segment every panel first, then run the mask model over flat batches of
+    # sections; "locations" restores each section's (panel, segment) shape after.
+    panel_segments: list[list[Image.Image]] = []
+    for image in images:
+        panel_segments.append(segment_panel(image))
+
+    locations: list[tuple[int, int]] = []
+    sections: list[Image.Image] = []
+    for image_index, image_sections in enumerate(panel_segments):
+        for segment_index, section in enumerate(image_sections):
+            locations.append((image_index, segment_index))
+            sections.append(section)
+
+    detections: list[list[dict]] = []
+    for start in range(0, len(sections), MASK_BATCH):
+        detections.extend(crop_bubbles(sections[start:start + MASK_BATCH]))
+    section_bubbles = dict(zip(locations, detections))
+
+    CROP_DIR.mkdir(parents=True, exist_ok=True)
+
     # Flatten every bubble crop to (image, segment, bubble) coordinates so the
     # VLM calls can run concurrently; the index tuple restores the shape after.
     jobs: list[tuple[int, int, int, Image.Image]] = []
-    for image_index, image in enumerate(images):
+    i = 0
+    for image_index, image_sections in enumerate(panel_segments):
         segments = []
-        for section in segment_panel(image):
-            bubbles = crop_bubbles(section)
+        for segment_index, section in enumerate(image_sections):
             segment_bubbles = []
-            for item in bubbles:
+            for item in section_bubbles[(image_index, segment_index)]:
                 box = item["box"]
                 crop = section.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
-                jobs.append((image_index, len(segments), len(segment_bubbles), crop))
+                crop.save(CROP_DIR / f"{i}.png")
+                jobs.append((image_index, segment_index, len(segment_bubbles), crop))
                 segment_bubbles.append(item)
+                i += 1
             segments.append(Segment(image=section, bubbles=segment_bubbles))
         panels.append(Panel(segments=segments))
 
@@ -239,8 +272,10 @@ def translate_chapter(texts: list[str]) -> list[str]:
             model=VLM_MODEL,
             messages=[{"role": "user", "content": prompt}],
             provider={"require_parameters": True},
-            reasoning_effort="high",
-            temperature=0,
+            reasoning_effort="low",
+            presence_penalty=1.5,
+            temperature=0.3,
+            top_p=0.95,
             response_format=ChatFormatJSONSchemaConfig(
                 type="json_schema",
                 json_schema=ChatJSONSchemaConfig(
@@ -258,40 +293,6 @@ def translate_chapter(texts: list[str]) -> list[str]:
     print("raw:", "\n\n".join(texts), sep='\n')
     print("translated:", "\n\n".join(translation), sep='\n')
     return translation
-
-
-def verify_translation(texts: list[str], result: TranslationResult) -> TranslationResult:
-    """Send the source text and a proposed translation to the VLM for a
-    line-by-line faithfulness check, returning the corrected result."""
-    template = VERIFY_PROMPT_PATH.read_text()
-    prompt = template.format(
-        original=json.dumps({"lines": texts}, ensure_ascii=False),
-        translated=result.model_dump_json(),
-    )
-
-    schema = TranslationResult.model_json_schema()
-    lines = schema["properties"]["lines"]
-    lines["minItems"] = len(texts)
-    lines["maxItems"] = len(texts)
-
-    with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
-        response = client.chat.send(
-            model=VLM_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            provider={"require_parameters": True},
-            reasoning_effort="high",
-            temperature=0,
-            response_format=ChatFormatJSONSchemaConfig(
-                type="json_schema",
-                json_schema=ChatJSONSchemaConfig(
-                    name="chapter_verification",
-                    strict=True,
-                    schema_=schema,
-                ),
-            ),
-        )
-    content = cast(str, response.choices[0].message.content)
-    return TranslationResult.model_validate_json(content)
 
 
 def shrink_polygon(points, factor=SHRINK_FACTOR):

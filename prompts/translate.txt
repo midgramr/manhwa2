@@ -12,7 +12,8 @@ Things to be aware of:
 - The text may have idioms in Spanish that do not have a direct English equivalent
 - Thought, speech, and narration bubbles may be interleaved without any clear delineation
 - The chapter may have multiple scenes involving different characters or story context without clear delineation; infer who is talking and use that to inform your translation
-- Use hyphens in place of em-dashes
+- Use a single hyphen in place of an em-dash where relevant
+- When reasoning, think briefly; avoid extensive double-checking
 
 Your job is to accurately translate the chapter into English while taking context clues from surrounding bubbles (and the overall story) into account to inform your translation. Retain any line separation from the source (do no collapse lines together in the translation).
 

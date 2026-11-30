@@ -1,7 +1,6 @@
 from PIL import Image
 
 from manhwa2.pipeline import (
-    OUTPUT_DIR,
     ROOT,
     download_panels,
     parse_bubbles,
@@ -24,7 +23,6 @@ def main() -> None:
     translations = translate_chapter(parsed.texts)
     panels = patch_panel(parsed.panels, translations)
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     save_pdf(panels)
 
 
