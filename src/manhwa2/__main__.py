@@ -19,8 +19,13 @@ def main() -> None:
     ]
     images = [Image.open(stream).convert("RGB") for stream in download_panels(urls)]
 
+    print("Parsing bubbles...")
     parsed = parse_bubbles(images)
+
+    print("Translating chapter...")
     translations = translate_chapter(parsed.texts)
+
+    print("Patching panels...")
     panels = patch_panel(parsed.panels, translations)
 
     save_pdf(panels)

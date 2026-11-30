@@ -13,6 +13,8 @@ from typing import cast
 import numpy as np
 import shapely
 import torch
+import Vision
+from ocrmac import ocrmac
 from openrouter import OpenRouter
 from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConfig
 from PIL import Image, ImageDraw, ImageFont
@@ -21,13 +23,14 @@ from ultralytics import YOLO
 from ultralytics.engine.results import Results
 
 from manhwa2.helpers import UnionFind
-from manhwa2.types import BubbleResult, Panel, ParseResult, Segment, TranslationResult
+from manhwa2.types import BubbleResult, Panel, ParseResult, Section, TranslationResult
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 MODELS_DIR = ROOT / "models"
 FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
 PROMPT_PATH = ROOT / "prompts" / "translate.txt"
 VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
+LANGUAGE_PROMPT_PATH = ROOT / "prompts" / "language.txt"
 DATA_DIR = ROOT / "data"
 CROP_DIR = DATA_DIR / "crops"
 PDF_PATH = DATA_DIR / "chapter.pdf"
@@ -44,6 +47,9 @@ MASK_CONF = 0.75
 MASK_IMGSZ = 640
 MASK_BATCH = 16
 
+# A mask-model bubble is kept only when it agrees with a box-model bubble
+BOX_AGREEMENT = 0.50
+
 # best available accelerator
 if torch.cuda.is_available():
     DEVICE = "cuda"
@@ -53,11 +59,20 @@ else:
     DEVICE = "cpu"
 print("Inference device:", DEVICE)
 
-VLM_MODEL = "deepseek/deepseek-v4.1-flash-1017"
-VLM_PROMPT = (ROOT / "prompts" / "parse.txt").read_text().strip()
+OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+
+def _supported_language_codes() -> tuple[str, ...]:
+    """Languages Apple Vision's accurate recogniser supports on this machine."""
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    languages, _ = request.supportedRecognitionLanguagesAndReturnError_(None)
+    return tuple(languages)
 
 
-DEFAULT_FONT_SIZE = 20
+# These are the exact strings ocrmac accepts for language_preference.
+LANGUAGE_CODES = _supported_language_codes()
+
+
+DEFAULT_FONT_SIZE = 22
 SHRINK_FACTOR = 0.90
 
 _MODEL_CACHE: dict[str, YOLO] = {}
@@ -82,17 +97,33 @@ def download_panels(urls: list[str]) -> list[BytesIO]:
         return list(pool.map(fetch, urls))
 
 
-def segment_panel(image: Image.Image) -> list[Image.Image]:
+def box_overlap(a: dict, b: dict) -> float:
+    """Intersection-over-union of two {x1, y1, x2, y2} boxes."""
+    x1 = max(a["x1"], b["x1"])
+    y1 = max(a["y1"], b["y1"])
+    x2 = min(a["x2"], b["x2"])
+    y2 = min(a["y2"], b["y2"])
+    if x2 <= x1 or y2 <= y1:
+        return 0.0
+    intersection = (x2 - x1) * (y2 - y1)
+    area_a = (a["x2"] - a["x1"]) * (a["y2"] - a["y1"])
+    area_b = (b["x2"] - b["x1"]) * (b["y2"] - b["y1"])
+    return intersection / (area_a + area_b - intersection)
+
+
+def section_panel(image: Image.Image) -> tuple[list[Image.Image], list[list[dict]]]:
     """Split a panel into ~1280px vertical sections without cutting a bubble.
 
     Bubble y-intervals from the box model become open/close events; the sweep
     tracks how many bubbles are open and extends a section past its target
-    height until no bubble straddles the boundary.
+    height until no bubble straddles the boundary. Returns the section crops
+    together with the box-model detections for each, in section-local
+    coordinates (so the mask model's boxes can be checked against them).
     """
     model = load_model(BOX_MODEL)
     result = cast(
         list[Results],
-        model.predict(source=image, conf=BOX_CONF, imgsz=BOX_IMGSZ, device=DEVICE)
+        model.predict(source=image, conf=BOX_CONF, imgsz=BOX_IMGSZ, device=DEVICE, verbose=False)
     )[0]
     boxes = [item["box"] for item in result.summary()]
 
@@ -106,6 +137,7 @@ def segment_panel(image: Image.Image) -> list[Image.Image]:
     prev_y, y = 0.0, 0.0
     i, open_bubbles = 0, 0
     sections = []
+    spans = []
     while y < height:
         need = SECTION_HEIGHT - (y - prev_y)
         target = y + need
@@ -121,9 +153,19 @@ def segment_panel(image: Image.Image) -> list[Image.Image]:
 
         y = max(y, min(target, height))
         sections.append(image.crop((0, prev_y, image.size[0], y)))
+        spans.append((prev_y, y))
         prev_y = y
 
-    return sections
+    # Sections never cut a bubble, so each box belongs to exactly one section
+    section_boxes = [
+        [
+            {**box, "y1": box["y1"] - top, "y2": box["y2"] - top}
+            for box in boxes
+            if top <= box["y1"] and box["y2"] <= bottom
+        ]
+        for top, bottom in spans
+    ]
+    return sections, section_boxes
 
 
 def crop_bubbles(segments: list[Image.Image]) -> list[list[dict]]:
@@ -131,7 +173,7 @@ def crop_bubbles(segments: list[Image.Image]) -> list[list[dict]]:
     model = load_model(MASK_MODEL)
     results = cast(
         list[Results],
-        model.predict(source=segments, conf=MASK_CONF, imgsz=MASK_IMGSZ, device=DEVICE)
+        model.predict(source=segments, conf=MASK_CONF, imgsz=MASK_IMGSZ, device=DEVICE, verbose=False)
     )
     batches = []
     for result in results:
@@ -141,46 +183,96 @@ def crop_bubbles(segments: list[Image.Image]) -> list[list[dict]]:
     return batches
 
 
-def parse_text(image: Image.Image) -> BubbleResult:
-    """Send a crop to the VLM and return its bubble verdict and parsed text."""
+def _image_data_url(image: Image.Image) -> str:
+    """Encode a crop as a base64 PNG data URL for a vision request."""
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode()
+    return f"data:image/png;base64,{encoded}"
 
-    buf = BytesIO()
-    big = image.resize(
-        (image.width * 2, image.height * 2),
-        Image.Resampling.LANCZOS
-    )
-    big.save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode()
-    image_url = f"data:image/png;base64,{b64}"
 
-    with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
-        response = client.chat.send(
-            model=VLM_MODEL,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": image_url}},
-                        {"type": "text", "text": VLM_PROMPT},
-                    ],
-                }
+def _request_language(client: OpenRouter, image: Image.Image) -> str:
+    """Ask the model for the language of a single bubble crop."""
+    response = client.chat.send(
+        model=OPENROUTER_MODEL,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": LANGUAGE_PROMPT_PATH.read_text()},
+                {"type": "image_url", "image_url": {"url": _image_data_url(image)}},
             ],
-            provider={"require_parameters": True},
-            presence_penalty=1.5,
-            reasoning_effort="low",
-            temperature=0.3,
-            top_p=0.95,
-            response_format=ChatFormatJSONSchemaConfig(
-                type="json_schema",
-                json_schema=ChatJSONSchemaConfig(
-                    name="bubble_parse",
-                    strict=True,
-                    schema_=BubbleResult.model_json_schema(),
-                ),
+        }],
+        presence_penalty=1.5,
+        provider={"require_parameters": True},
+        reasoning_effort="low",
+        temperature=0.0,
+        response_format=ChatFormatJSONSchemaConfig(
+            type="json_schema",
+            json_schema=ChatJSONSchemaConfig(
+                name="language_detection",
+                strict=True,
+                schema_={
+                    "type": "object",
+                    "properties": {
+                        "language": {
+                            "type": "string",
+                            "enum": [*LANGUAGE_CODES, "unknown"],
+                        }
+                    },
+                    "required": ["language"],
+                    "additionalProperties": False,
+                },
             ),
-        )
+        ),
+    )
     content = cast(str, response.choices[0].message.content)
-    return BubbleResult.model_validate_json(content)
+    language = json.loads(content)["language"]
+    if language not in LANGUAGE_CODES and language != "unknown":
+        raise ValueError(f"Model returned unsupported language code: {language!r}")
+    return language
+
+
+def detect_language(crops: list[Image.Image]) -> str:
+    """Detect the chapter language from up to five bubble crops.
+
+    One request per crop runs concurrently; the result with a strict majority
+    wins. Raises if the votes are split or if "unknown" wins.
+    """
+    with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
+        with ThreadPoolExecutor(max_workers=len(crops)) as pool:
+            votes = list(pool.map(lambda crop: _request_language(client, crop), crops))
+
+    language, count = Counter(votes).most_common(1)[0]
+    if count * 2 <= len(votes):
+        raise ValueError(f"No majority language from votes: {votes}")
+    if language == "unknown":
+        raise ValueError(f"Could not determine the chapter language: {votes}")
+    return language
+
+
+def parse_text(
+    image: Image.Image,
+    language: str,
+    points: list[tuple[float, float]] | None = None,
+) -> BubbleResult:
+    """OCR a bubble crop with Apple's Vision framework and return its verdict and text.
+
+    When `points` is given, pixels outside that text polygon are painted white
+    first, so neighbouring art or bubble edges cannot confuse the OCR model.
+
+    Every recognised line counts, regardless of Vision's confidence; a crop with
+    no text at all is reported as not a bubble.
+    """
+    if points:
+        mask = Image.new("L", image.size, 0)
+        ImageDraw.Draw(mask).polygon(points, fill=255)
+        isolated = Image.new("RGB", image.size, "white")
+        isolated.paste(image.convert("RGB"), mask=mask)
+        image = isolated
+
+    lines = ocrmac.OCR(image, detail=False, language_preference=[language]).recognize()
+    text = " ".join(lines).strip()
+    return BubbleResult(is_bubble=bool(text), parsed_text=text)
 
 
 def parse_bubbles(images: list[Image.Image]) -> ParseResult:
@@ -191,19 +283,21 @@ def parse_bubbles(images: list[Image.Image]) -> ParseResult:
     crop_bubbles detections for that segment.
     """
     texts: list[str] = []
-    panels: list[Panel] = []
 
     # Segment every panel first, then run the mask model over flat batches of
     # sections; "locations" restores each section's (panel, segment) shape after.
-    panel_segments: list[list[Image.Image]] = []
+    panel_sections: list[list[Image.Image]] = []
+    panel_boxes: list[list[list[dict]]] = []
     for image in images:
-        panel_segments.append(segment_panel(image))
+        sections, section_boxes = section_panel(image)
+        panel_sections.append(sections)
+        panel_boxes.append(section_boxes)
 
     locations: list[tuple[int, int]] = []
     sections: list[Image.Image] = []
-    for image_index, image_sections in enumerate(panel_segments):
-        for segment_index, section in enumerate(image_sections):
-            locations.append((image_index, segment_index))
+    for image_index, image_sections in enumerate(panel_sections):
+        for section_index, section in enumerate(image_sections):
+            locations.append((image_index, section_index))
             sections.append(section)
 
     detections: list[list[dict]] = []
@@ -211,44 +305,42 @@ def parse_bubbles(images: list[Image.Image]) -> ParseResult:
         detections.extend(crop_bubbles(sections[start:start + MASK_BATCH]))
     section_bubbles = dict(zip(locations, detections))
 
-    CROP_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Flatten every bubble crop to (image, segment, bubble) coordinates so the
-    # VLM calls can run concurrently; the index tuple restores the shape after.
-    jobs: list[tuple[int, int, int, Image.Image]] = []
-    i = 0
-    for image_index, image_sections in enumerate(panel_segments):
-        segments = []
-        for segment_index, section in enumerate(image_sections):
-            segment_bubbles = []
-            for item in section_bubbles[(image_index, segment_index)]:
+    # Collect every candidate crop in reading order before OCR, so the language
+    # can be detected from the first five bubbles and reused for the whole chapter.
+    candidates: list[tuple[int, int, Image.Image, list[tuple[float, float]], dict]] = []
+    for image_index, image_sections in enumerate(panel_sections):
+        for section_index, section in enumerate(image_sections):
+            box_model_boxes = panel_boxes[image_index][section_index]
+            for item in section_bubbles[(image_index, section_index)]:
                 box = item["box"]
+
+                # Drop mask-model boxes the box model doesn't corroborate
+                if not any(box_overlap(box, ref) >= BOX_AGREEMENT for ref in box_model_boxes):
+                    continue
+
                 crop = section.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
-                crop.save(CROP_DIR / f"{i}.png")
-                jobs.append((image_index, segment_index, len(segment_bubbles), crop))
-                segment_bubbles.append(item)
-                i += 1
-            segments.append(Segment(image=section, bubbles=segment_bubbles))
-        panels.append(Panel(segments=segments))
 
-    with ThreadPoolExecutor(max_workers=100) as pool:
-        results = list(pool.map(parse_text, (crop for *_, crop in jobs)))
+                # Text mask coordinates are in section space; shift them into crop space
+                segments = item["segments"]
+                points = [
+                    (x - box["x1"], y - box["y1"])
+                    for x, y in zip(segments["x"], segments["y"])
+                ]
+                candidates.append((image_index, section_index, crop, points, item))
 
-    verdicts = {
-        (image_index, segment_index, bubble_index): result
-        for (image_index, segment_index, bubble_index, _), result in zip(jobs, results)
-    }
+    language = detect_language([crop for _, _, crop, _, _ in candidates[:5]])
 
-    for image_index, panel in enumerate(panels):
-        for segment_index, segment in enumerate(panel.segments):
-            kept = []
-            for bubble_index, item in enumerate(segment.bubbles):
-                verdict = verdicts[(image_index, segment_index, bubble_index)]
-                if verdict.is_bubble:
-                    texts.append(verdict.parsed_text)
-                    kept.append(item)
-            segment.bubbles = kept
+    selected = [
+        [Section(image=section, bubbles=[]) for section in image_sections]
+        for image_sections in panel_sections
+    ]
+    for image_index, section_index, crop, points, item in candidates:
+        verdict = parse_text(crop, language, points)
+        if verdict.is_bubble:
+            texts.append(verdict.parsed_text)
+            selected[image_index][section_index].bubbles.append(item)
 
+    panels = [Panel(sections=sections) for sections in selected]
     return ParseResult(texts=texts, panels=panels)
 
 
@@ -269,7 +361,7 @@ def translate_chapter(texts: list[str]) -> list[str]:
 
     with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
         response = client.chat.send(
-            model=VLM_MODEL,
+            model=OPENROUTER_MODEL,
             messages=[{"role": "user", "content": prompt}],
             provider={"require_parameters": True},
             reasoning_effort="low",
@@ -553,12 +645,12 @@ def patch_panel(panels: list[Panel], translations: list[str]) -> list[Image.Imag
     pointer = 0
     patched_panels = []
     for panel in panels:
-        width = panel.segments[0].image.size[0]
-        height = sum(segment.image.size[1] for segment in panel.segments)
-        patched = Image.new(panel.segments[0].image.mode, (width, height))
+        width = panel.sections[0].image.size[0]
+        height = sum(segment.image.size[1] for segment in panel.sections)
+        patched = Image.new(panel.sections[0].image.mode, (width, height))
 
         y = 0
-        for segment in panel.segments:
+        for segment in panel.sections:
             patched_segment = segment.image.copy()
             for item in segment.bubbles:
                 box = item["box"]

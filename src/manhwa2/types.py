@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 @dataclass
-class Segment:
+class Section:
     """A ~1280px slice of a panel plus every text bubble detected in it."""
 
     image: Image.Image
@@ -18,7 +18,7 @@ class Segment:
 class Panel:
     """A downloaded chapter image, split into non-bubble-splitting segments."""
 
-    segments: list[Segment]
+    sections: list[Section]
 
 
 @dataclass

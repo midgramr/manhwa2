@@ -1,0 +1,3 @@
+Identify the language used in the text of this comic bubble.
+
+Reply with one of the allowed language codes. Use "unknown" when the text is unreadable or there is no text in the crop.
