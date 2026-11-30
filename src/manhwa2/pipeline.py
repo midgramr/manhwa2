@@ -72,7 +72,7 @@ def _supported_language_codes() -> tuple[str, ...]:
 LANGUAGE_CODES = _supported_language_codes()
 
 
-DEFAULT_FONT_SIZE = 22
+DEFAULT_FONT_SIZE = 20
 SHRINK_FACTOR = 0.90
 
 _MODEL_CACHE: dict[str, YOLO] = {}

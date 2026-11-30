@@ -5,6 +5,7 @@ description = "Manhwa translator"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "beautifulsoup4>=4.15.0",
     "huggingface-hub>=2.4.0",
     "numpy>=2.5.5",
     "ocrmac>=1.0.1",

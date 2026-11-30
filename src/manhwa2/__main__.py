@@ -1,7 +1,8 @@
 from PIL import Image
 
+from manhwa2.html_parser import chapter_pdf_name, parse_stdin
 from manhwa2.pipeline import (
-    ROOT,
+    DATA_DIR,
     download_panels,
     parse_bubbles,
     patch_panel,
@@ -11,12 +12,8 @@ from manhwa2.pipeline import (
 
 
 def main() -> None:
-    """Translate the chapter whose URLs are read from tests/url.txt, one per line."""
-    urls = [
-        line.strip()
-        for line in (ROOT / "tests" / "url.txt").read_text().splitlines()
-        if line.strip()
-    ]
+    """Translate the chapter whose URL is read from stdin."""
+    url, urls = parse_stdin()
     images = [Image.open(stream).convert("RGB") for stream in download_panels(urls)]
 
     print("Parsing bubbles...")
@@ -28,7 +25,7 @@ def main() -> None:
     print("Patching panels...")
     panels = patch_panel(parsed.panels, translations)
 
-    save_pdf(panels)
+    save_pdf(panels, DATA_DIR / chapter_pdf_name(url))
 
 
 if __name__ == "__main__":
