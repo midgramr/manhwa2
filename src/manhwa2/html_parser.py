@@ -1,49 +1,68 @@
 """Extract chapter image URLs from a supported comic-viewer page."""
 
-import sys
 import urllib.request
+from dataclasses import dataclass
+from typing import Callable
 from urllib.parse import urlparse
 
-from bs4 import BeautifulSoup
+from manhwa2.hosts import toptoon
 
-SUPPORTED_DOMAINS = ("toptoon.com",)
+
+def _domain(url: str) -> str:
+    """The URL's host, lowercased and stripped of userinfo and port."""
+    return urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+
+
+@dataclass(frozen=True)
+class Host:
+    """A supported domain's PDF naming and image-extraction logic."""
+
+    pdf_name: Callable[[str], str]
+    image_urls: Callable[[str], list[str]]
+
+
+HOSTS: dict[str, Host] = {
+    "toptoon.com": Host(pdf_name=toptoon.pdf_name, image_urls=toptoon.image_urls),
+}
+
+
+def _host_for(url: str) -> Host | None:
+    """The host entry matching a URL's domain or one of its subdomains."""
+    domain = _domain(url)
+    return next(
+        (
+            host
+            for host_domain, host in HOSTS.items()
+            if domain == host_domain or domain.endswith(f".{host_domain}")
+        ),
+        None,
+    )
 
 
 def is_supported(url: str) -> bool:
     """Whether the URL's host belongs to a supported domain."""
-    host = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
-    return any(host == domain or host.endswith(f".{domain}") for domain in SUPPORTED_DOMAINS)
+    return _host_for(url) is not None
 
 
 def chapter_pdf_name(url: str) -> str:
     """The output PDF name for a chapter URL, e.g. The_era_of_the_jobless_1.pdf."""
-    parts = [part for part in urlparse(url).path.split("/") if part]
-    # /comic/ep_view/<title>/<chapter>/<slug>
-    title, chapter = parts[-3], parts[-2]
-    return f"{title}_{chapter}.pdf"
+    host = _host_for(url)
+    if host is None:
+        raise ValueError(f"Unsupported domain: {url}")
+    return host.pdf_name(url)
 
 
 def extract_image_urls(url: str) -> list[str]:
-    """Download the page and return its document images in page order.
+    """Download the page and return its document images in page order."""
+    host = _host_for(url)
+    if host is None:
+        raise ValueError(f"Unsupported domain: {url}")
 
-    The first page is an ``img.document_img`` carrying ``src``; every following
-    page is a ``div.document_img`` carrying ``data-src``.
-    """
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(request) as response:
         html = response.read().decode("utf-8", errors="replace")
 
-    soup = BeautifulSoup(html, "html.parser")
-    urls: list[str] = []
-
-    first_img = soup.select_one("img.document_img")
-    if first_img and first_img.get("src"):
-        urls.append(first_img["src"])
-
-    urls.extend(
-        div["data-src"] for div in soup.select("div.document_img") if div.get("data-src")
-    )
-    return urls
+    return host.image_urls(html)
 
 
 def parse_stdin() -> tuple[str, list[str]]:

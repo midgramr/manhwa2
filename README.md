@@ -14,3 +14,5 @@ Given a link to a manhwa chapter on a supported website, this translator downloa
 - Different bubble types have different fonts; emphasized text should have different styling (e.g. bold, italic) -> clustering model
 - Train better bubble-detection model from ground up
 - Source material may split bubbles across images; could handle by patching images together
+- Make into CLI tool
+- Add different handling depending on manhwa domain
