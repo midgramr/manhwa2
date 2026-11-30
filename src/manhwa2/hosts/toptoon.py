@@ -4,6 +4,8 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
+DOMAINS = ("toptoon.com",)
+
 
 def pdf_name(url: str) -> str:
     """The output PDF name for a chapter URL, e.g. The_era_of_the_jobless_1.pdf."""

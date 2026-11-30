@@ -1,52 +1,18 @@
 """Extract chapter image URLs from a supported comic-viewer page."""
 
 import urllib.request
-from dataclasses import dataclass
-from typing import Callable
-from urllib.parse import urlparse
 
-from manhwa2.hosts import toptoon
-
-
-def _domain(url: str) -> str:
-    """The URL's host, lowercased and stripped of userinfo and port."""
-    return urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
-
-
-@dataclass(frozen=True)
-class Host:
-    """A supported domain's PDF naming and image-extraction logic."""
-
-    pdf_name: Callable[[str], str]
-    image_urls: Callable[[str], list[str]]
-
-
-HOSTS: dict[str, Host] = {
-    "toptoon.com": Host(pdf_name=toptoon.pdf_name, image_urls=toptoon.image_urls),
-}
-
-
-def _host_for(url: str) -> Host | None:
-    """The host entry matching a URL's domain or one of its subdomains."""
-    domain = _domain(url)
-    return next(
-        (
-            host
-            for host_domain, host in HOSTS.items()
-            if domain == host_domain or domain.endswith(f".{host_domain}")
-        ),
-        None,
-    )
+from manhwa2.hosts import host_for
 
 
 def is_supported(url: str) -> bool:
     """Whether the URL's host belongs to a supported domain."""
-    return _host_for(url) is not None
+    return host_for(url) is not None
 
 
 def chapter_pdf_name(url: str) -> str:
     """The output PDF name for a chapter URL, e.g. The_era_of_the_jobless_1.pdf."""
-    host = _host_for(url)
+    host = host_for(url)
     if host is None:
         raise ValueError(f"Unsupported domain: {url}")
     return host.pdf_name(url)
@@ -54,7 +20,7 @@ def chapter_pdf_name(url: str) -> str:
 
 def extract_image_urls(url: str) -> list[str]:
     """Download the page and return its document images in page order."""
-    host = _host_for(url)
+    host = host_for(url)
     if host is None:
         raise ValueError(f"Unsupported domain: {url}")
 

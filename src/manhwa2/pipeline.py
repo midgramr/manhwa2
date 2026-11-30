@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import statistics
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -382,8 +383,8 @@ def translate_chapter(texts: list[str]) -> list[str]:
 
     translation = [line.translation for line in result.lines]
 
-    print("raw:", "\n\n".join(texts), sep='\n')
-    print("translated:", "\n\n".join(translation), sep='\n')
+    # print("raw:", "\n\n".join(texts), sep='\n')
+    # print("translated:", "\n\n".join(translation), sep='\n')
     return translation
 
 
@@ -519,13 +520,13 @@ def _vertical_offset_cost(image, spans, points, words, font, min_y) -> float:
     return (mid - first_row) ** 2 + (last_row - mid) ** 2
 
 
-def _fit_font_size(image, spans, words) -> int:
-    """Try the default font size. If it doesn't fit, binary search the largest that can fit."""
-    font = ImageFont.truetype(str(FONT_PATH), DEFAULT_FONT_SIZE)
+def _fit_font_size(image, spans, words, default=DEFAULT_FONT_SIZE) -> int:
+    """Try `default`. If it doesn't fit, binary search the largest that can fit."""
+    font = ImageFont.truetype(str(FONT_PATH), default)
     if _find_first_drawable_y(image, spans, words, font) is not None:
-        return DEFAULT_FONT_SIZE
+        return default
 
-    lo, hi = 1, DEFAULT_FONT_SIZE - 1
+    lo, hi = 1, default - 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
         font = ImageFont.truetype(str(FONT_PATH), mid)
@@ -534,7 +535,64 @@ def _fit_font_size(image, spans, words) -> int:
         else:
             hi = mid - 1
 
-    return min(int(lo), DEFAULT_FONT_SIZE)
+    return min(int(lo), default)
+
+
+def _largest_fitting_font(image, spans, words, max_size) -> int:
+    """Binary-search the largest font size in [1, max_size] that fits `words`."""
+    lo, hi = 1, max_size
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        font = ImageFont.truetype(str(FONT_PATH), mid)
+        if _find_first_drawable_y(image, spans, words, font) is not None:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def search_default_font_size(
+    panels: list[Panel],
+    translations: list[str],
+    sample: int = 10,
+    max_size: int = 100,
+) -> int:
+    """Estimate a default font size by sampling the chapter's bubbles.
+
+    Up to `sample` bubbles are taken evenly across the chapter. Each one is
+    fitted with the largest font size (up to `max_size`) that can hold its
+    translated text; the median of those sizes, scaled by 0.5, becomes the
+    default.
+    """
+    samples: list[tuple[Image.Image, dict, list[str]]] = []
+    pointer = 0
+    for panel in panels:
+        for segment in panel.sections:
+            for item in segment.bubbles:
+                samples.append((segment.image, item, translations[pointer].split()))
+                pointer += 1
+
+    if not samples:
+        return DEFAULT_FONT_SIZE
+
+    if len(samples) > sample:
+        step = len(samples) / sample
+        samples = [samples[int(i * step)] for i in range(sample)]
+
+    sizes: list[int] = []
+    for image, item, words in samples:
+        box = item["box"]
+        crop = image.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
+        points = [
+            (x - box["x1"], py - box["y1"])
+            for x, py in zip(item["segments"]["x"], item["segments"]["y"])
+        ]
+
+        mask = Image.new("L", crop.size, 0)
+        ImageDraw.Draw(mask).polygon(shrink_polygon(points), fill=255)
+        sizes.append(_largest_fitting_font(crop, _row_spans(mask), words, max_size))
+
+    return max(1, int(statistics.median(sizes) * 0.5))
 
 
 def text_color(r, g, b):
@@ -584,10 +642,16 @@ def get_bubble_colors(crop, points):
     return bg, text_color(*bg)
 
 
-def draw_text(words: list[str], image: Image.Image, points: list[tuple[float, float]]) -> Image.Image:
+def draw_text(
+    words: list[str],
+    image: Image.Image,
+    points: list[tuple[float, float]],
+    font_size: int = DEFAULT_FONT_SIZE,
+) -> Image.Image:
     """Erase the original text inside `points` and draw `words` in its place.
 
-    `points` is the bubble polygon in `image` coordinates. Picks the y-level by
+    `points` is the bubble polygon in `image` coordinates. `font_size` is the
+    preferred size, shrunk per bubble if it doesn't fit. Picks the y-level by
     binary-searching the largest offset at which the text still fits, then
     ternary-searching the offset that centres it vertically.
     """
@@ -604,7 +668,7 @@ def draw_text(words: list[str], image: Image.Image, points: list[tuple[float, fl
     canvas.paste(image.convert("RGBA"), (0, 0), reverse_mask)
 
     spans = _row_spans(mask)
-    font = ImageFont.truetype(str(FONT_PATH), _fit_font_size(image, spans, words))
+    font = ImageFont.truetype(str(FONT_PATH), _fit_font_size(image, spans, words, font_size))
 
     lo = _find_first_drawable_y(image, spans, words, font)
     if lo is None:
@@ -642,6 +706,7 @@ def patch_panel(panels: list[Panel], translations: list[str]) -> list[Image.Imag
 
     Returns one reassembled image per panel; the caller decides where to save.
     """
+    font_size = search_default_font_size(panels, translations)
     pointer = 0
     patched_panels = []
     for panel in panels:
@@ -664,7 +729,7 @@ def patch_panel(panels: list[Panel], translations: list[str]) -> list[Image.Imag
                 pointer += 1
 
                 patched_segment.paste(
-                    draw_text(words, crop, points),
+                    draw_text(words, crop, points, font_size),
                     (int(box["x1"]), int(box["y1"])),
                 )
 

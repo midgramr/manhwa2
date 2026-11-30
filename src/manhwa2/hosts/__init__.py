@@ -1,1 +1,48 @@
 """Per-domain chapter naming and image extraction."""
+
+import importlib
+import pkgutil
+from dataclasses import dataclass
+from typing import Callable
+from urllib.parse import urlparse
+
+
+@dataclass(frozen=True)
+class Host:
+    """A supported domain's PDF naming and image-extraction logic."""
+
+    pdf_name: Callable[[str], str]
+    image_urls: Callable[[str], list[str]]
+
+
+def _discover() -> dict[str, Host]:
+    """Build the registry from every public module in this package.
+
+    Each module exposes DOMAINS plus pdf_name/image_urls, so dropping a new
+    file in this directory is all it takes to support a site.
+    """
+    hosts: dict[str, Host] = {}
+    for module_info in pkgutil.iter_modules(__path__):
+        if module_info.name.startswith("_"):
+            continue
+        module = importlib.import_module(f"{__name__}.{module_info.name}")
+        host = Host(pdf_name=module.pdf_name, image_urls=module.image_urls)
+        for domain in module.DOMAINS:
+            hosts[domain] = host
+    return hosts
+
+
+HOSTS: dict[str, Host] = _discover()
+
+
+def host_for(url: str) -> Host | None:
+    """The host entry matching a URL's domain or one of its subdomains."""
+    domain = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+    return next(
+        (
+            host
+            for host_domain, host in HOSTS.items()
+            if domain == host_domain or domain.endswith(f".{host_domain}")
+        ),
+        None,
+    )
