@@ -9,7 +9,7 @@ import torch
 from huggingface_hub import hf_hub_download
 from ultralytics import YOLO
 
-from manhwa2.config import CONFIG_DIR, MODELS_DIR
+from manhwa2.config import CONFIG_DIR, MODELS_BIN_DIR
 
 _MODEL_CACHE: dict[str, YOLO] = {}
 
@@ -70,7 +70,7 @@ def _convert_safetensors(weights_path: str, arch_path: str, dest: Path) -> None:
 
 def ensure_model_exists(cfg: ModelConfig) -> Path:
     """Return the checkpoint path, fetching it from the configured source if absent."""
-    dest = MODELS_DIR / cfg.name
+    dest = MODELS_BIN_DIR / cfg.name
     if dest.exists():
         return dest
     if not cfg.source or not cfg.file:
@@ -94,8 +94,8 @@ def ensure_model_exists(cfg: ModelConfig) -> Path:
 
 
 def ensure_model(name: str) -> Path:
-    """Fetch models/<name> if missing, using its entry in models/configs/."""
-    dest = MODELS_DIR / name
+    """Fetch models/bin/<name> if missing, using its entry in models/configs/."""
+    dest = MODELS_BIN_DIR / name
     if dest.exists():
         return dest
     cfg = load_model_configs().get(name)
@@ -105,7 +105,7 @@ def ensure_model(name: str) -> Path:
 
 
 def load_model(name: str) -> YOLO:
-    """Load YOLO weights from models/<name>, fetching them if missing, caching the result."""
+    """Load YOLO weights from models/bin/<name>, fetching them if missing, caching the result."""
     if name not in _MODEL_CACHE:
         _MODEL_CACHE[name] = YOLO(str(ensure_model(name)))
     return _MODEL_CACHE[name]
