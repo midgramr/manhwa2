@@ -1,0 +1,11 @@
+{
+  "model": "comic-panels-and-text-detect.pt",
+  "source": "https://huggingface.co/Oliverdsfdsf/comic-panels-text-detect",
+  "file": "comic-panels-and-text-detect.safetensors",
+  "task": "segment",
+  "bubble_class": null,
+  "imgsz": 1280,
+  "conf": 0.25,
+  "iou": 0.7,
+  "note": "0=text, 1=panel; not a bubble model"
+}

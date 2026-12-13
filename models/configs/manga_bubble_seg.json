@@ -1,0 +1,11 @@
+{
+  "model": "manga_bubble_seg.onnx",
+  "source": "https://huggingface.co/kitsumed/yolov8m_seg-speech-bubble",
+  "file": "model_dynamic.onnx",
+  "task": "segment",
+  "bubble_class": 0,
+  "imgsz": 640,
+  "conf": 0.25,
+  "iou": 0.7,
+  "note": "ONNX export; 0=speech bubble"
+}

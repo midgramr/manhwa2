@@ -12,6 +12,7 @@ dependencies = [
     "openrouter>=1.3.203",
     "pillow>=13.0.0",
     "pydantic>=2.14.4",
+    "safetensors>=0.8.0",
     "shapely>=2.2.0",
     "typer>=0.29.3",
     "ultralytics>=8.4.216",

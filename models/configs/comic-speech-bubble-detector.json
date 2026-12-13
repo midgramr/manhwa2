@@ -1,0 +1,11 @@
+{
+  "model": "comic-speech-bubble-detector.pt",
+  "source": "https://huggingface.co/ogkalu/comic-speech-bubble-detector-yolov8m",
+  "file": "comic-speech-bubble-detector.pt",
+  "task": "detect",
+  "bubble_class": 0,
+  "imgsz": 1024,
+  "conf": 0.25,
+  "iou": 0.7,
+  "note": "bounding boxes only (no masks); 0=text_bubble, 1=text_free"
+}

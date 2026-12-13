@@ -1,22 +1,35 @@
 import typer
 from PIL import Image
 
+from manhwa2.config import DATA_DIR, DEVICE
+from manhwa2.drawing import patch_sections, save_pdf
 from manhwa2.html_parser import chapter_pdf_name, extract_image_urls, is_supported
-from manhwa2.pipeline import (
-    DATA_DIR,
-    download_panels,
-    parse_bubbles,
-    patch_sections,
-    save_pdf,
-    translate_chapter,
-)
+from manhwa2.preprocessing import download_panels, parse_bubbles
+from manhwa2.translation import translate_chapter
 
 app = typer.Typer()
 
 
 @app.command()
-def main(url: str) -> None:
+def main(
+    url: str,
+    debug: bool = typer.Option(
+        False,
+        "--debug",
+        is_flag=True,
+        help="Save the initial bubble inferences and sections, then stop before translating or patching.",
+    ),
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        is_flag=True,
+        help="Print progress messages.",
+    ),
+) -> None:
     """Translate the chapter at URL and save the translated PDF to data/."""
+    if verbose:
+        print("Inference device:", DEVICE)
+
     if not is_supported(url):
         typer.echo(f"Unsupported domain: {url}", err=True)
         raise typer.Exit(1)
@@ -28,13 +41,21 @@ def main(url: str) -> None:
 
     images = [Image.open(stream).convert("RGB") for stream in download_panels(urls)]
 
-    print("Parsing bubbles...")
-    parsed = parse_bubbles(images)
+    if verbose:
+        print("Parsing bubbles...")
+    parsed = parse_bubbles(images, debug=debug)
 
-    print("Translating chapter...")
+    if debug:
+        if verbose:
+            print("Debug mode: saved inferences and sections, skipping translation and patching.")
+        return
+
+    if verbose:
+        print("Translating chapter...")
     translations = translate_chapter(parsed.texts)
 
-    print("Patching sections...")
+    if verbose:
+        print("Patching sections...")
     sections = patch_sections(parsed.sections, translations)
 
     save_pdf(sections, DATA_DIR / chapter_pdf_name(url))

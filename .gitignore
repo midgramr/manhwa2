@@ -1,5 +1,9 @@
 tests/
 data/
 
+# Model weights are fetched on demand (see models/configs/); only the configs are tracked.
+models/*
+!models/configs/
+
 __pycache__/
 .DS_Store

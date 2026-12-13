@@ -1,0 +1,11 @@
+{
+  "model": "yolo26s_seg-manga109-balloon.pt",
+  "source": "https://huggingface.co/ShadowB/Manga109-panel-balloon-text-yolov26-segmentation",
+  "file": "best.pt",
+  "task": "segment",
+  "bubble_class": 2,
+  "imgsz": 1280,
+  "conf": 0.25,
+  "iou": 0.7,
+  "note": "0=frame, 1=text, 2=balloon"
+}
