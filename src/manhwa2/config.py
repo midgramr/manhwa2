@@ -6,6 +6,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 MODELS_DIR = ROOT / "models"
+MODELS_BIN_DIR = MODELS_DIR / "bin"
 CONFIG_DIR = MODELS_DIR / "configs"
 FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
 PROMPT_PATH = ROOT / "prompts" / "translate.txt"
