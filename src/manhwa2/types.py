@@ -8,25 +8,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 @dataclass
 class Section:
-    """A ~1280px slice of a panel plus every text bubble detected in it."""
+    """A fixed-height slice of a chapter plus every text bubble detected in it."""
 
     image: Image.Image
     bubbles: list[dict]
 
 
 @dataclass
-class Panel:
-    """A downloaded chapter image, split into non-bubble-splitting segments."""
-
-    sections: list[Section]
-
-
-@dataclass
 class ParseResult:
-    """Output of the parse pass: bubble text in reading order plus its panels."""
+    """Output of the parse pass: bubble text in reading order plus its sections."""
 
     texts: list[str]
-    panels: list[Panel]
+    sections: list[Section]
 
 
 class BubbleResult(BaseModel):

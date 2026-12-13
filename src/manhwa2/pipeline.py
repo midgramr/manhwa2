@@ -24,7 +24,7 @@ from ultralytics import YOLO
 from ultralytics.engine.results import Results
 
 from manhwa2.helpers import UnionFind
-from manhwa2.types import BubbleResult, Panel, ParseResult, Section, TranslationResult
+from manhwa2.types import BubbleResult, ParseResult, Section, TranslationResult
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 MODELS_DIR = ROOT / "models"
@@ -34,22 +34,23 @@ VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
 LANGUAGE_PROMPT_PATH = ROOT / "prompts" / "language.txt"
 DATA_DIR = ROOT / "data"
 CROP_DIR = DATA_DIR / "crops"
+DEBUG_DIR = DATA_DIR / "debug"
 PDF_PATH = DATA_DIR / "chapter.pdf"
 
-# model1: bounding boxes on arbitrarily tall panels
-# model2: exact pixel masks, only accurate at ~1280px tall inputs
-BOX_MODEL = "comic-speech-bubble-detector"
-MASK_MODEL = "comic-panels-and-text-detect"
+# testing: dump the box and segment model inferences as annotated PNGs
+SAVE_INFERENCES = True
 
-SECTION_HEIGHT = 1280
+# model1: bounding boxes on arbitrarily tall panels, drives sectioning
+BOX_MODEL = "comic-speech-bubble-detector"
+# model2: YOLO11n-seg bubble boxes + pixel masks, trained at 1600x1600
+SEG_MODEL = "manga109-segmentation-bubble"
+
+SECTION_HEIGHT = 1600
 BOX_CONF = 0.75
 BOX_IMGSZ = 1024
-MASK_CONF = 0.75
-MASK_IMGSZ = 640
+SEG_CONF = 0.75
+SEG_IMGSZ = 1280
 MASK_BATCH = 16
-
-# A mask-model bubble is kept only when it agrees with a box-model bubble
-BOX_AGREEMENT = 0.50
 
 # best available accelerator
 if torch.cuda.is_available():
@@ -98,89 +99,94 @@ def download_panels(urls: list[str]) -> list[BytesIO]:
         return list(pool.map(fetch, urls))
 
 
-def box_overlap(a: dict, b: dict) -> float:
-    """Intersection-over-union of two {x1, y1, x2, y2} boxes."""
-    x1 = max(a["x1"], b["x1"])
-    y1 = max(a["y1"], b["y1"])
-    x2 = min(a["x2"], b["x2"])
-    y2 = min(a["y2"], b["y2"])
-    if x2 <= x1 or y2 <= y1:
-        return 0.0
-    intersection = (x2 - x1) * (y2 - y1)
-    area_a = (a["x2"] - a["x1"]) * (a["y2"] - a["y1"])
-    area_b = (b["x2"] - b["x1"]) * (b["y2"] - b["y1"])
-    return intersection / (area_a + area_b - intersection)
+def _crop_span(
+    images: list[Image.Image], offsets: list[int], top: float, bottom: float
+) -> Image.Image:
+    """Crop one global [top, bottom) span, stitching across image boundaries."""
+    span = Image.new("RGB", (images[0].size[0], round(bottom - top)))
+    y = 0
+    for image, offset in zip(images, offsets):
+        image_bottom = offset + image.size[1]
+        start = max(top, offset)
+        end = min(bottom, image_bottom)
+        if start >= end:
+            continue
+        piece = image.crop((0, round(start - offset), image.size[0], round(end - offset)))
+        span.paste(piece, (0, y))
+        y += piece.size[1]
+    return span
 
 
-def section_panel(image: Image.Image) -> tuple[list[Image.Image], list[list[dict]]]:
-    """Split a panel into ~1280px vertical sections without cutting a bubble.
+def _save_inference_image(result: Results, path: Path) -> None:
+    """Render a model result over its source image and write it to disk."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    result.plot(pil=True).save(path)
 
-    Bubble y-intervals from the box model become open/close events; the sweep
-    tracks how many bubbles are open and extends a section past its target
-    height until no bubble straddles the boundary. Returns the section crops
-    together with the box-model detections for each, in section-local
-    coordinates (so the mask model's boxes can be checked against them).
+
+def section_panel(images: list[Image.Image]) -> list[Image.Image]:
+    """Split a chapter into fixed-height vertical sections without cutting a bubble.
+
+    The images are treated as one continuous strip: a section that runs past
+    the bottom of an image continues into the top of the next. The sweep starts
+    each section at the fixed target height, then extends the cut to the
+    furthest end of every bubble that starts before it, so no bubble is split.
     """
+    if not images:
+        return []
+
     model = load_model(BOX_MODEL)
-    result = cast(
-        list[Results],
-        model.predict(source=image, conf=BOX_CONF, imgsz=BOX_IMGSZ, device=DEVICE, verbose=False)
-    )[0]
-    boxes = [item["box"] for item in result.summary()]
+    boxes = []
+    offsets = []
+    offset = 0
+    for index, image in enumerate(images):
+        offsets.append(offset)
+        result = cast(
+            list[Results],
+            model.predict(source=image, conf=BOX_CONF, imgsz=BOX_IMGSZ, device=DEVICE, rect=True, verbose=False)
+        )[0]
+        if SAVE_INFERENCES:
+            _save_inference_image(result, DEBUG_DIR / f"boxes_{index:03d}.png")
+        for item in result.summary():
+            box = item["box"]
+            boxes.append(
+                {**box, "y1": box["y1"] + offset, "y2": box["y2"] + offset}
+            )
+        offset += image.size[1]
+    height = offset
 
-    events = []
-    for box in boxes:
-        events.append((box["y1"], 1))
-        events.append((box["y2"], -1))
-    events.sort()
+    boxes.sort(key=lambda box: box["y1"])
 
-    height = image.size[1]
-    prev_y, y = 0.0, 0.0
-    i, open_bubbles = 0, 0
+    prev_y = 0.0
+    i = 0
     sections = []
-    spans = []
-    while y < height:
-        need = SECTION_HEIGHT - (y - prev_y)
-        target = y + need
+    while prev_y < height:
+        # Start from the fixed-height target, then extend it to the furthest
+        # end of every bubble starting before the cut, so none is split open.
+        cut = min(prev_y + SECTION_HEIGHT, height)
+        while i < len(boxes) and boxes[i]["y1"] < cut:
+            cut = max(cut, min(boxes[i]["y2"], height))
+            i += 1
 
-        # Extend the current segment past the target if a bubble straddles it
-        if i < len(events) and target > events[i][0]:
-            while i < len(events):
-                open_bubbles += events[i][1]
-                y = events[i][0]
-                i += 1
-                if open_bubbles == 0 and y >= target:
-                    break
+        sections.append(_crop_span(images, offsets, prev_y, cut))
+        prev_y = cut
 
-        y = max(y, min(target, height))
-        sections.append(image.crop((0, prev_y, image.size[0], y)))
-        spans.append((prev_y, y))
-        prev_y = y
-
-    # Sections never cut a bubble, so each box belongs to exactly one section
-    section_boxes = [
-        [
-            {**box, "y1": box["y1"] - top, "y2": box["y2"] - top}
-            for box in boxes
-            if top <= box["y1"] and box["y2"] <= bottom
-        ]
-        for top, bottom in spans
-    ]
-    return sections, section_boxes
+    return sections
 
 
-def crop_bubbles(segments: list[Image.Image]) -> list[list[dict]]:
-    """Run the mask model on a batch of sections and return text detections per section."""
-    model = load_model(MASK_MODEL)
+def crop_bubbles(sections: list[Image.Image], base_index: int = 0) -> list[list[dict]]:
+    """Run the segmentation model on a batch of sections and return bubble detections per section."""
+    model = load_model(SEG_MODEL)
     results = cast(
         list[Results],
-        model.predict(source=segments, conf=MASK_CONF, imgsz=MASK_IMGSZ, device=DEVICE, verbose=False)
+        model.predict(source=sections, conf=SEG_CONF, imgsz=SEG_IMGSZ, device=DEVICE, rect=True, verbose=False)
     )
     batches = []
-    for result in results:
-        texts = [item for item in result.summary() if item["name"] == "text"]
-        texts.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
-        batches.append(texts)
+    for index, result in enumerate(results):
+        if SAVE_INFERENCES:
+            _save_inference_image(result, DEBUG_DIR / f"segments_{base_index + index:03d}.png")
+        bubbles = result.summary()
+        bubbles.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
+        batches.append(bubbles)
     return batches
 
 
@@ -277,72 +283,48 @@ def parse_text(
 
 
 def parse_bubbles(images: list[Image.Image]) -> ParseResult:
-    """Segment each panel and OCR every bubble without drawing anything.
+    """Segment the chapter into sections and OCR every bubble without drawing anything.
 
-    Returns the parsed text of every bubble in reading order, plus the Panel
-    objects patch_panel consumes: each Segment keeps its image and the raw
-    crop_bubbles detections for that segment.
+    Returns the parsed text of every bubble in reading order, plus the Section
+    objects patch_sections consumes: each Section keeps its image and the raw
+    crop_bubbles detections for it.
     """
     texts: list[str] = []
 
-    # Segment every panel first, then run the mask model over flat batches of
-    # sections; "locations" restores each section's (panel, segment) shape after.
-    panel_sections: list[list[Image.Image]] = []
-    panel_boxes: list[list[list[dict]]] = []
-    for image in images:
-        sections, section_boxes = section_panel(image)
-        panel_sections.append(sections)
-        panel_boxes.append(section_boxes)
-
-    locations: list[tuple[int, int]] = []
-    sections: list[Image.Image] = []
-    for image_index, image_sections in enumerate(panel_sections):
-        for section_index, section in enumerate(image_sections):
-            locations.append((image_index, section_index))
-            sections.append(section)
+    # Segment the whole chapter first, then run the mask model over flat batches
+    # of sections; detections stay aligned with the section list.
+    sections = section_panel(images)
 
     detections: list[list[dict]] = []
     for start in range(0, len(sections), MASK_BATCH):
-        detections.extend(crop_bubbles(sections[start:start + MASK_BATCH]))
-    section_bubbles = dict(zip(locations, detections))
+        detections.extend(crop_bubbles(sections[start:start + MASK_BATCH], base_index=start))
 
     # Collect every candidate crop in reading order before OCR, so the language
     # can be detected from the first five bubbles and reused for the whole chapter.
-    candidates: list[tuple[int, int, Image.Image, list[tuple[float, float]], dict]] = []
-    for image_index, image_sections in enumerate(panel_sections):
-        for section_index, section in enumerate(image_sections):
-            box_model_boxes = panel_boxes[image_index][section_index]
-            for item in section_bubbles[(image_index, section_index)]:
-                box = item["box"]
+    candidates: list[tuple[int, Image.Image, list[tuple[float, float]], dict]] = []
+    for section_index, section in enumerate(sections):
+        for item in detections[section_index]:
+            box = item["box"]
+            crop = section.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
 
-                # Drop mask-model boxes the box model doesn't corroborate
-                if not any(box_overlap(box, ref) >= BOX_AGREEMENT for ref in box_model_boxes):
-                    continue
+            # Bubble mask coordinates are in section space; shift them into crop space
+            segments = item["segments"]
+            points = [
+                (x - box["x1"], y - box["y1"])
+                for x, y in zip(segments["x"], segments["y"])
+            ]
+            candidates.append((section_index, crop, points, item))
 
-                crop = section.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
+    language = detect_language([crop for _, crop, _, _ in candidates[:5]])
 
-                # Text mask coordinates are in section space; shift them into crop space
-                segments = item["segments"]
-                points = [
-                    (x - box["x1"], y - box["y1"])
-                    for x, y in zip(segments["x"], segments["y"])
-                ]
-                candidates.append((image_index, section_index, crop, points, item))
-
-    language = detect_language([crop for _, _, crop, _, _ in candidates[:5]])
-
-    selected = [
-        [Section(image=section, bubbles=[]) for section in image_sections]
-        for image_sections in panel_sections
-    ]
-    for image_index, section_index, crop, points, item in candidates:
+    selected = [Section(image=section, bubbles=[]) for section in sections]
+    for section_index, crop, points, item in candidates:
         verdict = parse_text(crop, language, points)
         if verdict.is_bubble:
             texts.append(verdict.parsed_text)
-            selected[image_index][section_index].bubbles.append(item)
+            selected[section_index].bubbles.append(item)
 
-    panels = [Panel(sections=sections) for sections in selected]
-    return ParseResult(texts=texts, panels=panels)
+    return ParseResult(texts=texts, sections=selected)
 
 
 def translate_chapter(texts: list[str]) -> list[str]:
@@ -552,7 +534,7 @@ def _largest_fitting_font(image, spans, words, max_size) -> int:
 
 
 def search_default_font_size(
-    panels: list[Panel],
+    sections: list[Section],
     translations: list[str],
     sample: int = 10,
     max_size: int = 100,
@@ -566,11 +548,10 @@ def search_default_font_size(
     """
     samples: list[tuple[Image.Image, dict, list[str]]] = []
     pointer = 0
-    for panel in panels:
-        for segment in panel.sections:
-            for item in segment.bubbles:
-                samples.append((segment.image, item, translations[pointer].split()))
-                pointer += 1
+    for section in sections:
+        for item in section.bubbles:
+            samples.append((section.image, item, translations[pointer].split()))
+            pointer += 1
 
     if not samples:
         return DEFAULT_FONT_SIZE
@@ -592,7 +573,7 @@ def search_default_font_size(
         ImageDraw.Draw(mask).polygon(shrink_polygon(points), fill=255)
         sizes.append(_largest_fitting_font(crop, _row_spans(mask), words, max_size))
 
-    return max(1, int(statistics.median(sizes) * 0.5))
+    return max(1, int(statistics.median(sizes) * 0.75))
 
 
 def text_color(r, g, b):
@@ -700,56 +681,47 @@ def draw_text(
     return canvas
 
 
-def patch_panel(panels: list[Panel], translations: list[str]) -> list[Image.Image]:
+def patch_sections(sections: list[Section], translations: list[str]) -> list[Image.Image]:
     """Draw the translated text into each bubble, walking the chapter with a
     single pointer so bubble and translation order stay aligned.
 
-    Returns one reassembled image per panel; the caller decides where to save.
+    Returns one patched image per section; the caller decides where to save.
     """
-    font_size = search_default_font_size(panels, translations)
+    font_size = search_default_font_size(sections, translations)
     pointer = 0
-    patched_panels = []
-    for panel in panels:
-        width = panel.sections[0].image.size[0]
-        height = sum(segment.image.size[1] for segment in panel.sections)
-        patched = Image.new(panel.sections[0].image.mode, (width, height))
+    patched_sections = []
+    for section in sections:
+        patched = section.image.copy()
+        for item in section.bubbles:
+            box = item["box"]
+            crop = section.image.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
+            points = [
+                (x - box["x1"], py - box["y1"])
+                for x, py in zip(item["segments"]["x"], item["segments"]["y"])
+            ]
 
-        y = 0
-        for segment in panel.sections:
-            patched_segment = segment.image.copy()
-            for item in segment.bubbles:
-                box = item["box"]
-                crop = segment.image.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
-                points = [
-                    (x - box["x1"], py - box["y1"])
-                    for x, py in zip(item["segments"]["x"], item["segments"]["y"])
-                ]
+            words = translations[pointer].split()
+            pointer += 1
 
-                words = translations[pointer].split()
-                pointer += 1
+            patched.paste(
+                draw_text(words, crop, points, font_size),
+                (int(box["x1"]), int(box["y1"])),
+            )
 
-                patched_segment.paste(
-                    draw_text(words, crop, points, font_size),
-                    (int(box["x1"]), int(box["y1"])),
-                )
+        patched_sections.append(patched)
 
-            patched.paste(patched_segment, (0, y))
-            y += patched_segment.size[1]
-
-        patched_panels.append(patched)
-
-    return patched_panels
+    return patched_sections
 
 
-def save_pdf(panels: list[Image.Image], path: Path = PDF_PATH) -> None:
-    """Write every patched panel into a single PDF, one page per panel, in order."""
-    if not panels:
+def save_pdf(sections: list[Image.Image], path: Path = PDF_PATH) -> None:
+    """Write every patched section into a single PDF, one page per section, in order."""
+    if not sections:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    panels[0].save(
+    sections[0].save(
         path,
         format="PDF",
         save_all=True,
-        append_images=panels[1:],
+        append_images=sections[1:],
         resolution=150.0,
     )

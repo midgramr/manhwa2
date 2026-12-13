@@ -13,11 +13,12 @@ dependencies = [
     "pillow>=13.0.0",
     "pydantic>=2.14.4",
     "shapely>=2.2.0",
+    "typer>=0.29.3",
     "ultralytics>=8.4.216",
 ]
 
 [project.scripts]
-manhwa2 = "manhwa2.__main__:main"
+manhwa2 = "manhwa2.__main__:app"
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
