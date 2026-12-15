@@ -1,5 +1,6 @@
 """Paths, model choices and inference hyperparameters shared across the pipeline."""
 
+import json
 from pathlib import Path
 
 import torch
@@ -16,22 +17,37 @@ DATA_DIR = ROOT / "data"
 CROP_DIR = DATA_DIR / "crops"
 DEBUG_DIR = DATA_DIR / "debug"
 SECTIONS_DIR = DATA_DIR / "sections"
+TRAINING_DIR = DATA_DIR / "training"
+TRAINING_RAW_DIR = TRAINING_DIR / "raw"
 PDF_PATH = DATA_DIR / "chapter.pdf"
 
-# model1: bounding boxes on arbitrarily tall panels, drives sectioning
+
+def apply_model_config(name: str, prefix: str) -> None:
+    """Set the ``<prefix>_*`` inference globals from ``models/configs/<name>.json``.
+
+    ``name`` is a checkpoint or config name; the config's ``model``, ``conf``,
+    ``iou``, ``imgsz`` and ``bubble_class`` become ``<prefix>_MODEL``,
+    ``<prefix>_CONF``, ``<prefix>_IOU``, ``<prefix>_IMGSZ`` and
+    ``<prefix>_BUBBLE_CLASS``. The JSON is the single source of truth, so a
+    model's inference parameters are never repeated here.
+    """
+    fields = json.loads((CONFIG_DIR / f"{Path(name).stem}.json").read_text())
+    module = globals()
+    module[f"{prefix}_MODEL"] = fields["model"]
+    module[f"{prefix}_CONF"] = fields["conf"]
+    module[f"{prefix}_IOU"] = fields["iou"]
+    module[f"{prefix}_IMGSZ"] = fields["imgsz"]
+    module[f"{prefix}_BUBBLE_CLASS"] = fields.get("bubble_class")
+
+
+# Which config drives each stage: BOX detects bubbles on arbitrarily tall panels
+# and drives sectioning; SEG segments the bubbles inside each section.
 BOX_MODEL = "comic-speech-bubble-detector.pt"
-# model2: YOLO11m-seg character/frame/speech-bubble boxes + pixel masks
-SEG_MODEL = "speech-bubble-seg.pt"
-# Only the speech_bubble class is a candidate for the rest of the pipeline;
-# character and frame detections are discarded.
-SEG_BUBBLE_CLASS = 0
+SEG_MODEL = "speech-bubble-seg-manhwa-v1.pt"
+apply_model_config(BOX_MODEL, "BOX")
+apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
-BOX_CONF = 0.75
-BOX_IMGSZ = 1024
-SEG_CONF = 0.25
-SEG_IOU = 0.7
-SEG_IMGSZ = 640
 MASK_BATCH = 16
 
 # best available accelerator
