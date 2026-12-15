@@ -14,6 +14,10 @@ from manhwa2.models.base import Detection
 from manhwa2.translation import detect_language
 from manhwa2.types import BubbleResult, ParseResult, Section
 
+# Pixels from an image edge that count as touching it: a bubble this close to
+# the bottom seam was cut off by the image boundary, not finished.
+EDGE_MARGIN = 5
+
 
 def download_panels(urls: list[str]) -> list[BytesIO]:
     """Download every URL in parallel, preserving the input order."""
@@ -67,6 +71,10 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
     the bottom of an image continues into the top of the next. The sweep starts
     each section at the fixed target height, then extends the cut to the
     furthest end of every bubble that starts before it, so no bubble is split.
+
+    A bubble running into an image's bottom seam is cut off there, so when the
+    cut lands on such a seam it continues into the next image, past the rest of
+    that bubble, instead of ending mid-bubble at the seam.
     """
     if not images:
         return []
@@ -95,6 +103,8 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
             )
         offset += image.size[1]
     height = offset
+    # Strip coordinates of every image's bottom edge, i.e. of each seam.
+    seams = [offset + image.size[1] for offset, image in zip(offsets, images)]
 
     boxes.sort(key=lambda box: box["y1"])
 
@@ -108,6 +118,17 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
         while i < len(boxes) and boxes[i]["y1"] < cut:
             cut = max(cut, min(boxes[i]["y2"], height))
             i += 1
+
+        # A cut landing on a seam with a bubble ending flush against it means
+        # the seam split that bubble, so the rest of it sits in the next image.
+        # Carry the cut over the seam and past that bubble, so it stays whole.
+        seam = next((edge for edge in seams if abs(edge - cut) <= EDGE_MARGIN), None)
+        if seam is not None and any(
+            abs(box["y2"] - seam) <= EDGE_MARGIN for box in boxes
+        ):
+            while i < len(boxes) and boxes[i]["y1"] <= seam + EDGE_MARGIN:
+                cut = max(cut, min(boxes[i]["y2"], height))
+                i += 1
 
         sections.append(_crop_span(images, offsets, prev_y, cut))
         prev_y = cut

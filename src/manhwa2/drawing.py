@@ -217,7 +217,7 @@ def search_default_font_size(
         ImageDraw.Draw(mask).polygon(shrink_polygon(points), fill=255)
         sizes.append(_largest_fitting_font(crop, _row_spans(mask), words, max_size))
 
-    return max(1, int(statistics.median(sizes) * 0.65))
+    return max(1, int(statistics.median(sizes) * 0.5))
 
 
 def text_color(r, g, b):
