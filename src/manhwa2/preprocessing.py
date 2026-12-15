@@ -4,28 +4,13 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from typing import cast
 
 from ocrmac import ocrmac
 from PIL import Image, ImageDraw
-from ultralytics.engine.results import Results
 
-from manhwa2.config import (
-    BOX_CONF,
-    BOX_IMGSZ,
-    BOX_MODEL,
-    DEBUG_DIR,
-    DEVICE,
-    MASK_BATCH,
-    SECTION_HEIGHT,
-    SECTIONS_DIR,
-    SEG_BUBBLE_CLASS,
-    SEG_CONF,
-    SEG_IMGSZ,
-    SEG_IOU,
-    SEG_MODEL,
-)
-from manhwa2.models import load_model
+from manhwa2 import config
+from manhwa2.models import YoloModel, load_model
+from manhwa2.models.base import Detection
 from manhwa2.translation import detect_language
 from manhwa2.types import BubbleResult, ParseResult, Section
 
@@ -60,17 +45,19 @@ def _crop_span(
     return span
 
 
-def _save_inference_image(result: Results, path: Path) -> None:
-    """Render a model result over its source image and write it to disk."""
+def _save_inference_image(
+    model: YoloModel, image: Image.Image, detections: list[Detection], path: Path
+) -> None:
+    """Render a model's detections over their source image and write it to disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    result.plot(pil=True).save(path)
+    model.render(image, detections).save(path)
 
 
 def _save_sections(sections: list[Image.Image]) -> None:
     """Write each cropped section as a plain PNG, without model overlays."""
-    SECTIONS_DIR.mkdir(parents=True, exist_ok=True)
+    config.SECTIONS_DIR.mkdir(parents=True, exist_ok=True)
     for index, section in enumerate(sections):
-        section.save(SECTIONS_DIR / f"section_{index:03d}.png")
+        section.save(config.SECTIONS_DIR / f"section_{index:03d}.png")
 
 
 def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.Image]:
@@ -84,19 +71,24 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
     if not images:
         return []
 
-    model = load_model(BOX_MODEL)
+    model = load_model(config.BOX_MODEL)
     boxes = []
     offsets = []
     offset = 0
     for index, image in enumerate(images):
         offsets.append(offset)
-        result = cast(
-            list[Results],
-            model.predict(source=image, conf=BOX_CONF, imgsz=BOX_IMGSZ, device=DEVICE, rect=True, verbose=False)
+        detections = model.predict(
+            [image],
+            conf=config.BOX_CONF,
+            iou=config.BOX_IOU,
+            imgsz=config.BOX_IMGSZ,
+            device=config.DEVICE,
         )[0]
         if debug:
-            _save_inference_image(result, DEBUG_DIR / f"boxes_{index:03d}.png")
-        for item in result.summary():
+            _save_inference_image(
+                model, image, detections, config.DEBUG_DIR / f"boxes_{index:03d}.png"
+            )
+        for item in detections:
             box = item["box"]
             boxes.append(
                 {**box, "y1": box["y1"] + offset, "y2": box["y2"] + offset}
@@ -112,7 +104,7 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
     while prev_y < height:
         # Start from the fixed-height target, then extend it to the furthest
         # end of every bubble starting before the cut, so none is split open.
-        cut = min(prev_y + SECTION_HEIGHT, height)
+        cut = min(prev_y + config.SECTION_HEIGHT, height)
         while i < len(boxes) and boxes[i]["y1"] < cut:
             cut = max(cut, min(boxes[i]["y2"], height))
             i += 1
@@ -130,25 +122,24 @@ def crop_bubbles(
     sections: list[Image.Image], base_index: int = 0, debug: bool = False
 ) -> list[list[dict]]:
     """Run the segmentation model on a batch of sections and return bubble detections per section."""
-    model = load_model(SEG_MODEL)
-    results = cast(
-        list[Results],
-        model.predict(
-            source=sections,
-            conf=SEG_CONF,
-            iou=SEG_IOU,
-            imgsz=SEG_IMGSZ,
-            device=DEVICE,
-            rect=True,
-            retina_masks=True,
-            verbose=False,
-        )
+    model = load_model(config.SEG_MODEL)
+    results = model.predict(
+        sections,
+        conf=config.SEG_CONF,
+        iou=config.SEG_IOU,
+        imgsz=config.SEG_IMGSZ,
+        device=config.DEVICE,
     )
     batches = []
-    for index, result in enumerate(results):
+    for index, detections in enumerate(results):
         if debug:
-            _save_inference_image(result, DEBUG_DIR / f"segments_{base_index + index:03d}.png")
-        bubbles = [item for item in result.summary() if item["class"] == SEG_BUBBLE_CLASS]
+            _save_inference_image(
+                model,
+                sections[index],
+                detections,
+                config.DEBUG_DIR / f"segments_{base_index + index:03d}.png",
+            )
+        bubbles = [item for item in detections if item["class"] == config.SEG_BUBBLE_CLASS]
         bubbles.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
         batches.append(bubbles)
     return batches
@@ -197,9 +188,11 @@ def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult
     sections = section_panel(images, debug=debug)
 
     detections: list[list[dict]] = []
-    for start in range(0, len(sections), MASK_BATCH):
+    for start in range(0, len(sections), config.MASK_BATCH):
         detections.extend(
-            crop_bubbles(sections[start:start + MASK_BATCH], base_index=start, debug=debug)
+            crop_bubbles(
+                sections[start:start + config.MASK_BATCH], base_index=start, debug=debug
+            )
         )
 
     if debug:

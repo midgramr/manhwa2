@@ -11,8 +11,7 @@ SEG_* setting cannot drive them all. The per-model configuration lives in one
 JSON file per model under ``models/configs/`` (read from each checkpoint's
 ``task``/``names`` metadata and training ``imgsz``, plus the URL of the model
 card and the source file to fetch it from). Any checkpoint missing from
-``models/bin/`` is downloaded from its configured source on first run; the two
-safetensors-only sources are rebuilt into an Ultralytics ``.pt`` first. The
+``models/bin/`` is downloaded from its configured source on first run. The
 sectioning model is held fixed for every run so the segmentation models see
 byte-identical sections and their counts are comparable.
 
@@ -24,16 +23,16 @@ Run with: uv run python tests/eval_bubbles.py [--model NAME ...] [--conf C]
 import argparse
 import json
 import statistics
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
 
-import manhwa2.preprocessing as preprocessing
+from manhwa2 import config
 from manhwa2.config import BOX_CONF, BOX_IMGSZ, BOX_MODEL, DEVICE, MASK_BATCH, ROOT
 from manhwa2.html_parser import chapter_pdf_name, extract_image_urls
-from manhwa2.models import ModelConfig, ensure_model_exists, load_model_configs
+from manhwa2.models import ModelConfig, ensure_model, load_model_configs
 from manhwa2.preprocessing import crop_bubbles, download_panels, section_panel
 
 CACHE_DIR = ROOT / "data" / "eval_cache"
@@ -78,11 +77,13 @@ def load_images(url: str) -> list[Image.Image]:
 
 def apply_config(cfg: ModelConfig, args: argparse.Namespace) -> None:
     """Point the segmentation globals at one model's configuration."""
-    preprocessing.SEG_MODEL = cfg.name
-    preprocessing.SEG_BUBBLE_CLASS = cfg.bubble_class
-    preprocessing.SEG_CONF = cfg.conf if args.conf is None else args.conf
-    preprocessing.SEG_IOU = cfg.iou if args.iou is None else args.iou
-    preprocessing.SEG_IMGSZ = cfg.imgsz if args.imgsz is None else args.imgsz
+    config.apply_model_config(cfg.name, "SEG")
+    if args.conf is not None:
+        config.SEG_CONF = args.conf
+    if args.iou is not None:
+        config.SEG_IOU = args.iou
+    if args.imgsz is not None:
+        config.SEG_IMGSZ = args.imgsz
 
 
 def count_bubbles(sections: list[Image.Image], debug: bool = False) -> tuple[int, list[float]]:
@@ -114,17 +115,11 @@ def evaluate(
     args: argparse.Namespace,
 ) -> dict:
     """Evaluate one model over every chapter and return its result record."""
-    resolved = ModelConfig(
-        name=cfg.name,
-        task=cfg.task,
-        bubble_class=cfg.bubble_class,
+    resolved = replace(
+        cfg,
         imgsz=cfg.imgsz if args.imgsz is None else args.imgsz,
         conf=cfg.conf if args.conf is None else args.conf,
         iou=cfg.iou if args.iou is None else args.iou,
-        note=cfg.note,
-        source=cfg.source,
-        file=cfg.file,
-        arch=cfg.arch,
     )
     apply_config(cfg, args)
 
@@ -220,7 +215,7 @@ def main() -> None:
     for name in dict.fromkeys([*selected, BOX_MODEL]):
         cfg = model_configs.get(name)
         if cfg and cfg.bubble_class is not None:
-            ensure_model_exists(cfg)
+            ensure_model(name)
 
     # Panels are shared, and sectioning depends only on BOX_MODEL, so cut the
     # sections once per chapter and let every segmentation model reuse them.
