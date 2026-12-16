@@ -46,6 +46,7 @@ apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
 MASK_BATCH = 16
+TRANSLATION_BATCH_SIZE = 3
 
 # best available accelerator
 if torch.cuda.is_available():

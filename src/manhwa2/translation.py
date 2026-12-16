@@ -14,7 +14,14 @@ from openrouter import OpenRouter
 from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConfig
 from PIL import Image
 
-from manhwa2.config import DEBUG_DIR, LANGUAGE_PROMPT_PATH, OPENROUTER_MODEL, PROMPT_PATH
+from manhwa2.config import (
+    DEBUG_DIR,
+    LANGUAGE_PROMPT_PATH,
+    OPENROUTER_MODEL,
+    PROMPT_PATH,
+    TRANSLATION_BATCH_SIZE,
+)
+from manhwa2.helpers import punctuation_only
 from manhwa2.types import Section, StoryContext, TranslationResult
 
 
@@ -107,39 +114,20 @@ def _story_context_block(section_index: int, context: StoryContext) -> str:
     return f"[section {section_index:03d}]\n{body}\n\n"
 
 
-def _parse_translation_result(content: str) -> TranslationResult:
-    """Parse the model's JSON reply, tolerating extra fields and markdown fences."""
-    start, end = content.find("{"), content.rfind("}")
-    if start == -1 or end < start:
-        raise ValueError(f"Model returned no JSON object: {content!r}")
-    data = json.loads(content[start:end + 1])
-
-    # Models occasionally emit null for empty lists; normalise before validation.
-    context = data.get("story_context")
-    if isinstance(context, dict):
-        for key in ("characters", "recent_speakers", "open_threads"):
-            if context.get(key) is None:
-                context[key] = []
-        if context.get("scene") is None:
-            context["scene"] = ""
-    for line in data.get("lines", []):
-        if isinstance(line, dict) and line.get("translation") is None:
-            line["translation"] = ""
-
-    return TranslationResult.model_validate(data, extra="ignore")
-
-
 def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]:
-    """Translate a chapter section by section, carrying story context forward.
+    """Translate a chapter in batches of consecutive sections, carrying story context forward.
 
-    Each request sends the current section image, its parsed text lines and the
-    story context from the previous section. The response holds the section's
-    translations and an updated context block for the next request. Sections
-    with no bubbles are skipped so the context is not disturbed by empty pages.
+    Punctuation-only source lines are removed with their bubbles before any
+    request is built, so they are never sent to the model and stay untouched
+    when patching. Each request sends up to TRANSLATION_BATCH_SIZE section
+    images, their parsed text lines and the story context from the previous
+    batch. The response holds the batch's translations and an updated context
+    block for the next request. Sections with no remaining text are skipped so
+    the context is not disturbed by empty pages.
 
-    In debug mode each completed section is appended immediately to
+    In debug mode each completed batch is appended immediately to
     data/debug/translation.txt and data/debug/story_context.txt, so partial
-    runs can be inspected even if a later section fails.
+    runs can be inspected even if a later batch fails.
     """
     template = PROMPT_PATH.read_text()
     context = StoryContext(
@@ -158,15 +146,44 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
         translation_file = (DEBUG_DIR / "translation.txt").open("w")
         context_file = (DEBUG_DIR / "story_context.txt").open("w")
 
+    for section in sections:
+        original_texts = section.texts
+        keep = [
+            index
+            for index, text in enumerate(original_texts)
+            if not punctuation_only(text)
+        ]
+        if len(keep) != len(original_texts):
+            section.texts = [original_texts[index] for index in keep]
+            if len(section.bubbles) == len(original_texts):
+                section.bubbles = [section.bubbles[index] for index in keep]
+
+    numbered_sections = [
+        (section_index, section)
+        for section_index, section in enumerate(sections)
+        if section.texts
+    ]
+
     try:
         with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
-            for section_index, section in enumerate(sections):
-                if not section.texts:
-                    continue
+            for batch_start in range(0, len(numbered_sections), TRANSLATION_BATCH_SIZE):
+                batch = numbered_sections[
+                    batch_start:batch_start + TRANSLATION_BATCH_SIZE
+                ]
+                all_sources = [
+                    text for _, section in batch for text in section.texts
+                ]
 
                 values = {
                     "context": json.dumps(context.model_dump(), ensure_ascii=False),
-                    "text": json.dumps({"lines": section.texts}, ensure_ascii=False),
+                    "text": json.dumps(
+                        {
+                            "sections": [
+                                {"lines": section.texts} for _, section in batch
+                            ]
+                        },
+                        ensure_ascii=False,
+                    ),
                 }
                 prompt = re.sub(
                     r"\{(context|text)\}", lambda match: values[match.group(1)], template
@@ -174,51 +191,87 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
 
                 schema = TranslationResult.model_json_schema()
                 lines = schema["properties"]["lines"]
-                lines["minItems"] = len(section.texts)
-                lines["maxItems"] = len(section.texts)
+                lines["minItems"] = len(all_sources)
+                lines["maxItems"] = len(all_sources)
 
-                response = client.chat.send(
-                    model=OPENROUTER_MODEL,
-                    messages=[{
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": _image_data_url(section.image)},
-                            },
-                        ],
-                    }],
-                    provider={"require_parameters": True},
-                    reasoning_effort="low",
-                    presence_penalty=1.5,
-                    temperature=0.3,
-                    top_p=0.95,
-                    response_format=ChatFormatJSONSchemaConfig(
-                        type="json_schema",
-                        json_schema=ChatJSONSchemaConfig(
-                            name="section_translation",
-                            strict=True,
-                            schema_=schema,
+                for attempt in range(2):
+                    attempt_prompt = prompt
+                    if attempt:
+                        attempt_prompt += (
+                            "\n\nYour previous reply translated a non-punctuation source "
+                            "line as punctuation or an ellipsis. Translate every actual "
+                            "line from <raw_text>; ignore extra bubbles visible in the "
+                            "images that are not in <raw_text>."
+                        )
+                    image_parts = [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": _image_data_url(section.image)},
+                        }
+                        for _, section in batch
+                    ]
+                    response = client.chat.send(
+                        model=OPENROUTER_MODEL,
+                        messages=[{
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": attempt_prompt},
+                                *image_parts,
+                            ],
+                        }],
+                        provider={"require_parameters": True},
+                        reasoning_effort="none",
+                        presence_penalty=1.5,
+                        temperature=0.3,
+                        top_p=0.95,
+                        response_format=ChatFormatJSONSchemaConfig(
+                            type="json_schema",
+                            json_schema=ChatJSONSchemaConfig(
+                                name="section_translation",
+                                strict=True,
+                                schema_=schema,
+                            ),
                         ),
-                    ),
-                )
-                content = cast(str, response.choices[0].message.content)
-                result = _parse_translation_result(content)
+                    )
+                    content = cast(str, response.choices[0].message.content)
+                    result = TranslationResult.model_validate_json(content)
+                    batch_translations = [line.translation for line in result.lines]
+                    invalid = [
+                        index
+                        for index, translation in enumerate(batch_translations)
+                        if punctuation_only(translation)
+                    ]
+                    if not invalid:
+                        break
+                    if attempt == 1:
+                        raise ValueError(
+                            f"Punctuation-only translation for batch ending at "
+                            f"section {batch[-1][0]} lines {invalid}: "
+                            f"{batch_translations!r}"
+                        )
 
                 context = result.story_context
-                section_translations = [line.translation for line in result.lines]
-                translations.extend(section_translations)
+                translations.extend(batch_translations)
 
                 if debug:
                     assert translation_file is not None and context_file is not None
-                    for text, translation in zip(section.texts, section_translations):
-                        translation_file.write(
-                            _translation_pair_block(next_line, text, translation)
-                        )
-                        next_line += 1
+                    pointer = 0
+                    for _, section in batch:
+                        section_translations = batch_translations[
+                            pointer:pointer + len(section.texts)
+                        ]
+                        pointer += len(section.texts)
+                        for text, translation in zip(
+                            section.texts, section_translations
+                        ):
+                            translation_file.write(
+                                _translation_pair_block(next_line, text, translation)
+                            )
+                            next_line += 1
                     translation_file.flush()
-                    context_file.write(_story_context_block(section_index, context))
+                    context_file.write(
+                        _story_context_block(batch[-1][0], context)
+                    )
                     context_file.flush()
     finally:
         if translation_file is not None:

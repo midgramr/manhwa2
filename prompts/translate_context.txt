@@ -1,8 +1,8 @@
-You are translating one part of a manhwa chapter into English. You are given:
+You are translating part of a manhwa chapter into English. You are given:
 
 1. The story context block from the parts translated so far (may be empty for the first part).
-2. The current image.
-3. The raw parsed text from the current image, as a JSON object with a single `lines` array. Each entry is one bubble in reading order (speech, thought, narration, etc.). The OCR text may be slightly wrong: missing accents, incorrect spelling or capitalization, stray watermark text, or text from a non-English source that is itself a translation. Infer and correct obvious errors, and ignore text that is clearly an artifact.
+2. One or more section images, attached in the same order as the entries in `<raw_text>`.
+3. The raw parsed text from those sections, as a JSON object with a `sections` array. Each entry has a `lines` array containing one section's bubbles in reading order (speech, thought, narration, etc.). The OCR text may be slightly wrong: missing accents, incorrect spelling or capitalization, stray watermark text, or text from a non-English source that is itself a translation. Infer and correct obvious errors, and ignore text that is clearly an artifact.
 
 <story_context>
 {context}
@@ -12,8 +12,9 @@ You are translating one part of a manhwa chapter into English. You are given:
 {text}
 </raw_text>
 
-Use the image and the story context to inform your translation:
+Use the images and the story context to inform your translation:
 
+- Translate exactly the lines in `<raw_text>`, in order. The images may contain extra bubbles that OCR missed (such as a `...` bubble); do not translate those and do not shift lines to match them. Every non-punctuation source line must get an actual translation, never just punctuation or an ellipsis.
 - Resolve ambiguous references (pronouns, omitted subjects, nicknames, "that guy", "the boss") using who was recently speaking and which characters are present.
 - Infer the current scene, who is talking to whom, and whether each bubble is speech, thought, or narration.
 - Keep names, titles, and terms consistent with the story context.
@@ -26,7 +27,7 @@ Use the image and the story context to inform your translation:
 After translating, update the story context block so the next part can resolve references. Keep it compact and only include what is crucial for future translation:
 
 - The current scene and what is happening.
-- Recurring characters: their names, who they are to each other, and any aliases or nicknames used.
+- Recurring characters: their names, who they are to each other, any aliases or nicknames used, and a short description of their appearance (hair, clothing, distinguishing features) so they can be recognized in later images.
 - The characters who spoke most recently, in order, with the traits or relationship relevant to their voice.
 - Any ongoing plot threads, secrets, or facts a reader must remember to understand the next lines.
 - Drop resolved or stale details and minor one-off characters. Do not summarize the whole story; prune aggressively.
@@ -40,11 +41,11 @@ Reply with a JSON object with exactly these keys:
   "story_context": {
     "scene": "One or two sentences describing the current scene and situation.",
     "characters": [
-      {"name": "Name", "notes": "Who they are, relationships, aliases, relevant traits."}
+      {"name": "Name", "description": "Short physical description: hair, clothing, distinguishing features.", "notes": "Who they are, relationships, aliases, relevant traits."}
     ],
     "recent_speakers": ["Name", "..."],
     "open_threads": ["Short description of an unresolved event or fact."]
   }
 }
 
-The `lines` array must contain exactly the same number of entries as the input `lines` array, in the same order. `recent_speakers` lists the most recent speakers first and is empty if no character has spoken. `open_threads` may be empty. Output only the JSON object, with no additional text.
+The `lines` array must contain exactly the same total number of entries as all input `lines` arrays combined, concatenated section by section in the same order. `recent_speakers` lists the most recent speakers first and is empty if no character has spoken. `open_threads` may be empty. Output only the JSON object, with no additional text.
