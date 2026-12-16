@@ -71,40 +71,35 @@ def _save_sections(sections: list[Image.Image]) -> None:
         section.save(config.SECTIONS_DIR / f"section_{index:03d}.png")
 
 
-def _split_tall_image(image: Image.Image) -> list[Image.Image]:
-    """Slice an oversized panel into fixed-height bands, leaving shorter ones alone."""
-    if image.size[1] <= config.PANEL_MAX_HEIGHT:
-        return [image]
+def _split_panel(image: Image.Image) -> list[Image.Image]:
+    """Slice a panel into SECTION_HEIGHT-tall chunks; the last chunk may be shorter."""
     return [
         image.crop(
-            (0, top, image.size[0], min(top + config.PANEL_SLICE_HEIGHT, image.size[1]))
+            (0, top, image.size[0], min(top + config.SECTION_HEIGHT, image.size[1]))
         )
-        for top in range(0, image.size[1], config.PANEL_SLICE_HEIGHT)
+        for top in range(0, image.size[1], config.SECTION_HEIGHT)
     ]
 
 
 def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.Image]:
     """Split a chapter into fixed-height vertical sections without cutting a bubble.
 
-    The images are treated as one continuous strip: a section that runs past
-    the bottom of an image continues into the top of the next. The sweep starts
-    each section at the fixed target height, then extends the cut to the
-    furthest end of every bubble that starts before it, so no bubble is split.
+    Each panel is first sliced into SECTION_HEIGHT-tall chunks, and the
+    segmentation model detects bubble bounding boxes in those chunks. The chunks
+    are then treated as one continuous strip: the sweep starts each section at
+    the fixed target height, then extends the cut to the furthest end of every
+    bubble that starts before it, so no bubble is split.
 
-    A bubble running into an image's bottom seam is cut off there, so when the
-    cut lands on such a seam it continues into the next image, past the rest of
+    A bubble running into a chunk's bottom seam is cut off there, so when the
+    cut lands on such a seam it continues into the next chunk, past the rest of
     that bubble, instead of ending mid-bubble at the seam.
-
-    Panels taller than PANEL_MAX_HEIGHT are first sliced into bands of
-    PANEL_SLICE_HEIGHT, which keeps each box-model inference to a sane image
-    size; the bands are stitched back together by the same strip logic.
     """
     if not images:
         return []
 
-    images = [band for image in images for band in _split_tall_image(image)]
+    images = [chunk for image in images for chunk in _split_panel(image)]
 
-    model = load_model(config.BOX_MODEL)
+    model = load_model(config.SEG_MODEL)
     boxes = []
     offsets = []
     offset = 0
@@ -112,9 +107,9 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
         offsets.append(offset)
         detections = model.predict(
             [image],
-            conf=config.BOX_CONF,
-            iou=config.BOX_IOU,
-            imgsz=config.BOX_IMGSZ,
+            conf=config.SEG_CONF,
+            iou=config.SEG_IOU,
+            imgsz=config.SEG_IMGSZ,
             device=config.DEVICE,
         )[0]
         if debug:
@@ -122,13 +117,15 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
                 model, image, detections, config.DEBUG_DIR / f"boxes_{index:03d}.png"
             )
         for item in detections:
+            if item["class"] != config.SEG_BUBBLE_CLASS:
+                continue
             box = item["box"]
             boxes.append(
                 {**box, "y1": box["y1"] + offset, "y2": box["y2"] + offset}
             )
         offset += image.size[1]
     height = offset
-    # Strip coordinates of every image's bottom edge, i.e. of each seam.
+    # Strip coordinates of every chunk's bottom edge, i.e. of each seam.
     seams = [offset + image.size[1] for offset, image in zip(offsets, images)]
 
     boxes.sort(key=lambda box: box["y1"])
