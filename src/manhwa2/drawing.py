@@ -1,6 +1,7 @@
 """Fitting translated text into bubble masks and rendering the patched pages."""
 
 import statistics
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -20,6 +21,11 @@ from manhwa2.config import (
 )
 from manhwa2.helpers import UnionFind
 from manhwa2.types import Section
+
+
+def _punctuation_only(text: str) -> bool:
+    chars = [ch for ch in text if not ch.isspace()]
+    return not chars or all(unicodedata.category(ch)[0] in "PS" for ch in chars)
 
 
 def shrink_polygon(points, factor):
@@ -117,7 +123,7 @@ def _best_layout(image, spans, points, words, font) -> list | None:
     best, best_cost = None, float("inf")
     for y in range(len(spans)):
         lines = _place_lines(image, spans, words, font, y)
-        if lines is None:
+        if not lines:
             continue
 
         mid = (y + lines[-1][0] + line_h) / 2.0
@@ -177,8 +183,11 @@ def search_default_font_size(
     pointer = 0
     for section in sections:
         for item in section.bubbles:
-            samples.append((section.image, item, translations[pointer].split()))
+            translation = translations[pointer]
             pointer += 1
+            if _punctuation_only(translation):
+                continue
+            samples.append((section.image, item, translation.split()))
 
     if not samples:
         return DEFAULT_FONT_SIZE
@@ -322,8 +331,11 @@ def patch_sections(
                 for x, py in zip(item["segments"]["x"], item["segments"]["y"])
             ]
 
-            words = translations[pointer].split()
+            translation = translations[pointer]
             pointer += 1
+            if _punctuation_only(translation):
+                continue
+            words = translation.split()
 
             patched_crop = draw_text(words, crop, points, font_size)
             if debug:

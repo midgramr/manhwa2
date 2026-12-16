@@ -40,19 +40,12 @@ def apply_model_config(name: str, prefix: str) -> None:
     module[f"{prefix}_BUBBLE_CLASS"] = fields.get("bubble_class")
 
 
-# Which config drives each stage: BOX detects bubbles on arbitrarily tall panels
-# and drives sectioning; SEG segments the bubbles inside each section.
-BOX_MODEL = "comic-speech-bubble-detector.pt"
+# One segmentation model detects bubbles for both sectioning and bubble crops.
 SEG_MODEL = "speech-bubble-seg-manhwa-v1.pt"
-apply_model_config(BOX_MODEL, "BOX")
 apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
 MASK_BATCH = 16
-# Panels above PANEL_MAX_HEIGHT are sliced into PANEL_SLICE_HEIGHT bands before
-# sectioning, so the box model never runs on one very tall image.
-PANEL_MAX_HEIGHT = 6400
-PANEL_SLICE_HEIGHT = 3200
 
 # best available accelerator
 if torch.cuda.is_available():

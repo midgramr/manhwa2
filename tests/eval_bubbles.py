@@ -30,7 +30,7 @@ from pathlib import Path
 from PIL import Image
 
 from manhwa2 import config
-from manhwa2.config import BOX_CONF, BOX_IMGSZ, BOX_MODEL, DEVICE, MASK_BATCH, ROOT
+from manhwa2.config import DEVICE, MASK_BATCH, ROOT, SEG_CONF, SEG_IMGSZ, SEG_MODEL
 from manhwa2.html_parser import chapter_pdf_name, extract_image_urls
 from manhwa2.models import ModelConfig, ensure_model, load_model_configs
 from manhwa2.preprocessing import clear_debug_output, crop_bubbles, download_panels, section_panel
@@ -138,7 +138,7 @@ def evaluate(
             "applicable": False,
             "reason": cfg.note,
             "config": asdict(resolved),
-            "sectioning": {"model": BOX_MODEL, "conf": BOX_CONF, "imgsz": BOX_IMGSZ},
+            "sectioning": {"model": SEG_MODEL, "conf": SEG_CONF, "imgsz": SEG_IMGSZ},
             "chapters": [],
             "total_bubbles": None,
             "total_confidence": None,
@@ -179,7 +179,7 @@ def evaluate(
         "task": resolved.task,
         "applicable": True,
         "config": asdict(resolved),
-        "sectioning": {"model": BOX_MODEL, "conf": BOX_CONF, "imgsz": BOX_IMGSZ},
+        "sectioning": {"model": SEG_MODEL, "conf": SEG_CONF, "imgsz": SEG_IMGSZ},
         "chapters": chapter_results,
         "total_bubbles": grand_total,
         "total_confidence": confidence_stats(all_confidences),
@@ -211,16 +211,16 @@ def main() -> None:
     if args.debug:
         clear_debug_output()
 
-    # Fetch any missing checkpoints -- including the fixed sectioner -- before
+    # Fetch any missing checkpoints -- including the default sectioner -- before
     # anything tries to load them, so a fresh checkout bootstraps itself.
     print("Ensuring model checkpoints exist...")
-    for name in dict.fromkeys([*selected, BOX_MODEL]):
+    for name in dict.fromkeys([*selected, SEG_MODEL]):
         cfg = model_configs.get(name)
         if cfg and cfg.bubble_class is not None:
             ensure_model(name)
 
-    # Panels are shared, and sectioning depends only on BOX_MODEL, so cut the
-    # sections once per chapter and let every segmentation model reuse them.
+    # Panels are shared and sectioning uses the default segmentation config,
+    # so cut the sections once per chapter and let every model reuse them.
     print("Loading chapters and sectioning...")
     chapters: list[tuple[str, list[Image.Image], list[Image.Image]]] = []
     for url in args.urls:
