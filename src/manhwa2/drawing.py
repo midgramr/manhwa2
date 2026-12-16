@@ -9,14 +9,22 @@ import shapely
 from PIL import Image, ImageDraw, ImageFont
 from shapely import Polygon
 
-from manhwa2.config import DEFAULT_FONT_SIZE, FONT_PATH, PDF_PATH, SHRINK_FACTOR
+from manhwa2.config import (
+    COVER_SHRINK_FACTOR,
+    DEBUG_DIR,
+    DEFAULT_FONT_SIZE,
+    FONT_PADDING_FACTOR,
+    FONT_PATH,
+    PDF_PATH,
+    TEXT_SHRINK_FACTOR,
+)
 from manhwa2.helpers import UnionFind
 from manhwa2.types import Section
 
 
-def shrink_polygon(points, factor=SHRINK_FACTOR):
-    cx = sum(x for x, _ in points) / len(points)
-    cy = sum(y for _, y in points) / len(points)
+def shrink_polygon(points, factor):
+    centroid = Polygon(points).centroid
+    cx, cy = centroid.x, centroid.y
     return [(cx + (x - cx) * factor, cy + (y - cy) * factor) for x, y in points]
 
 
@@ -44,115 +52,90 @@ def _wrap_line(draw, words, start, width, space, font):
     return j, line, used
 
 
-def _find_first_drawable_y(image, spans, words, font) -> int | None:
-    """First row at which all words can be laid out, or -1 if impossible."""
-    draw = ImageDraw.Draw(image)
-    height = len(spans)
-    line_h = sum(font.getmetrics())
-    space = draw.textlength(" ", font=font)
+def _place_lines(image, spans, words, font, min_y) -> list[tuple[int, float, list]] | None:
+    """Lay `words` out from row `min_y`, wrapping each line to the mask width.
 
-    i, y = 0, 0
-    first_y = None
-    while i < len(words) and y + line_h <= height:
-        top, bot = spans[y], spans[y + line_h - 1]
-        if not top or not bot:
-            y += 1
-            continue
-
-        x0 = max(top[0], bot[0])
-        x1 = min(top[1], bot[1])
-
-        j, line, _ = _wrap_line(draw, words, i, x1 - x0, space, font)
-        if not line:
-            y += 1
-            continue
-
-        if first_y is None:
-            first_y = y
-
-        i = j
-        y += line_h
-
-    return first_y if i >= len(words) else None
-
-
-def _draw_words(image, spans, words, font, min_y, fill=(0, 0, 0), dry_run=False) -> bool:
-    """Draw words starting at min_y, centred per line. Returns False if they
-    do not fit inside the mask."""
+    Returns every line as (y, x, [(word, width), ...]), or None if the words do
+    not fit inside the mask at that offset. Nothing is drawn.
+    """
     draw = ImageDraw.Draw(image)
     height = len(spans)
     line_h = sum(font.getmetrics())
     space = draw.textlength(" ", font=font)
 
     i, y = 0, min_y
+    lines = []
     while i < len(words) and y + line_h <= height:
         top, bot = spans[y], spans[y + line_h - 1]
         if not top or not bot:
-            return False
+            return None
 
         x0 = max(top[0], bot[0])
         x1 = min(top[1], bot[1])
 
         j, line, width = _wrap_line(draw, words, i, x1 - x0, space, font)
         if not line:
-            return False
+            return None
 
-        x = x0 + (x1 - x0 - width) / 2.0
+        lines.append((y, x0 + (x1 - x0 - width) / 2.0, line))
+        i = j
+        y += line_h
+
+    return lines if i >= len(words) else None
+
+
+def _find_first_drawable_y(image, spans, words, font) -> int | None:
+    """First row at which all words can be laid out, or None if impossible."""
+    for y in range(len(spans)):
+        if _place_lines(image, spans, words, font, y) is not None:
+            return y
+    return None
+
+
+def _draw_words(image, lines, font, fill=(0, 0, 0)) -> None:
+    """Draw laid-out lines, centred horizontally per line."""
+    draw = ImageDraw.Draw(image)
+    space = draw.textlength(" ", font=font)
+    for y, x, line in lines:
         for word, w in line:
-            if not dry_run:
-                draw.text((x, y), word, font=font, fill=fill)
+            draw.text((x, y), word, font=font, fill=fill)
             x += w + space
 
-        i = j
-        y += line_h
 
-    return i >= len(words)
+def _best_layout(image, spans, points, words, font) -> list | None:
+    """The layout whose midpoint sits closest to the bubble's inscribed circle.
 
-
-def _vertical_offset_cost(image, spans, points, words, font, min_y) -> float:
-    """Squared distance between the drawn text's midpoint and the centre of the
-    bubble's maximum inscribed circle. Minimised by ternary search."""
-    draw = ImageDraw.Draw(image)
-    height = len(spans)
+    Bubble masks are star-shaped, so both the fitting offsets and the offsets
+    that centre the text well are scattered: every offset is tried and the
+    cheapest fitting one wins.
+    """
+    circle = shapely.maximum_inscribed_circle(Polygon(points))
+    centre_y = circle.coords[0][1]
+    first_row, last_row = centre_y - circle.length, centre_y + circle.length
     line_h = sum(font.getmetrics())
-    space = draw.textlength(" ", font=font)
 
-    poly = Polygon(points)
-    mic = shapely.maximum_inscribed_circle(poly)
-    center = list(mic.coords)[0]
-    radius = mic.length
-    first_row, last_row = center[1] - radius, center[1] + radius
+    best, best_cost = None, float("inf")
+    for y in range(len(spans)):
+        lines = _place_lines(image, spans, words, font, y)
+        if lines is None:
+            continue
 
-    i, y = 0, min_y
-    while i < len(words) and y + line_h <= height:
-        top, bot = spans[y], spans[y + line_h - 1]
-        if not top or not bot:
-            return float("inf")
+        mid = (y + lines[-1][0] + line_h) / 2.0
+        # cost = (mid - first_row) ** 2 + (last_row - mid) ** 2
+        cost = abs((mid - first_row) - (last_row - mid))
+        if cost < best_cost:
+            best, best_cost = lines, cost
 
-        x0 = max(top[0], bot[0])
-        x1 = min(top[1], bot[1])
-
-        j, line, _ = _wrap_line(draw, words, i, x1 - x0, space, font)
-        if not line:
-            return float("inf")
-
-        i = j
-        y += line_h
-
-    if i < len(words):
-        return float("inf")
-
-    mid = (y + min_y) // 2
-    return (mid - first_row) ** 2 + (last_row - mid) ** 2
+    return best
 
 
 def _fit_font_size(image, spans, words, default=DEFAULT_FONT_SIZE) -> int:
-    """Try `default`. If it doesn't fit, binary search the largest that can fit."""
-    font = ImageFont.truetype(str(FONT_PATH), default)
+    """Try `default`. If it doesn't fit with some padding, binary search the largest that can fit."""
+    font = ImageFont.truetype(str(FONT_PATH), round(default * FONT_PADDING_FACTOR))
     if _find_first_drawable_y(image, spans, words, font) is not None:
         return default
 
-    lo, hi = 1, default - 1
+    lo, hi = 1, round(default // FONT_PADDING_FACTOR)
     while lo < hi:
         mid = (lo + hi + 1) // 2
         font = ImageFont.truetype(str(FONT_PATH), mid)
@@ -174,13 +157,13 @@ def _largest_fitting_font(image, spans, words, max_size) -> int:
             lo = mid
         else:
             hi = mid - 1
-    return lo
+    return round(lo // FONT_PADDING_FACTOR)
 
 
 def search_default_font_size(
     sections: list[Section],
     translations: list[str],
-    sample: int = 10,
+    sample: int = 20,
     max_size: int = 100,
 ) -> int:
     """Estimate a default font size by sampling the chapter's bubbles.
@@ -214,10 +197,10 @@ def search_default_font_size(
         ]
 
         mask = Image.new("L", crop.size, 0)
-        ImageDraw.Draw(mask).polygon(shrink_polygon(points), fill=255)
+        ImageDraw.Draw(mask).polygon(shrink_polygon(points, TEXT_SHRINK_FACTOR), fill=255)
         sizes.append(_largest_fitting_font(crop, _row_spans(mask), words, max_size))
 
-    return max(1, int(statistics.median(sizes) * 0.5))
+    return max(1, int(statistics.median(sizes) * 0.65))
 
 
 def text_color(r, g, b):
@@ -276,17 +259,19 @@ def draw_text(
     """Erase the original text inside `points` and draw `words` in its place.
 
     `points` is the bubble polygon in `image` coordinates. `font_size` is the
-    preferred size, shrunk per bubble if it doesn't fit. Picks the y-level by
-    binary-searching the largest offset at which the text still fits, then
-    ternary-searching the offset that centres it vertically.
+    preferred size, shrunk per bubble if it doesn't fit. The y-level is the
+    fitting offset that centres the text on the bubble's inscribed circle.
     """
-    points = shrink_polygon(points)
-    background, fill = get_bubble_colors(image, points)
+    # Two polygons: the larger one whites out the original text, the smaller
+    # one is the mask the translated text must stay inside.
+    cover = shrink_polygon(points, COVER_SHRINK_FACTOR)
+    text_polygon = shrink_polygon(points, TEXT_SHRINK_FACTOR)
+    background, fill = get_bubble_colors(image, cover)
 
     mask = Image.new("L", image.size, 0)
-    ImageDraw.Draw(mask).polygon(points, fill=255)
+    ImageDraw.Draw(mask).polygon(text_polygon, fill=255)
     reverse_mask = Image.new("L", image.size, 255)
-    ImageDraw.Draw(reverse_mask).polygon(points, fill=0)
+    ImageDraw.Draw(reverse_mask).polygon(cover, fill=0)
 
     # Original art with the text region blanked out to the bubble colour
     canvas = Image.new("RGBA", image.size, (*background, 255))
@@ -295,48 +280,41 @@ def draw_text(
     spans = _row_spans(mask)
     font = ImageFont.truetype(str(FONT_PATH), _fit_font_size(image, spans, words, font_size))
 
-    lo = _find_first_drawable_y(image, spans, words, font)
-    if lo is None:
-        return canvas
-
-    # Largest offset at which the words still fit
-    l, r = 0, image.size[1]
-    while l < r:
-        m = l + (r - l) // 2
-        if _draw_words(image, spans, words, font, min_y=m, dry_run=True):
-            l = m + 1
-        else:
-            r = m
-    hi = l - 1
-
-    # Within that range, find the most vertically-centred offset
-    l, r = lo, hi
-    while l < r:
-        third = (r - l) // 3
-        m1, m2 = l + third, l + 2 * third
-        a = _vertical_offset_cost(image, spans, points, words, font, m1)
-        b = _vertical_offset_cost(image, spans, points, words, font, m2)
-        if a <= b:
-            r = m2 - 1
-        else:
-            l = m1 + 1
-
-    _draw_words(canvas, spans, words, font, min_y=l, fill=fill)
+    lines = _best_layout(image, spans, text_polygon, words, font)
+    if lines is not None:
+        _draw_words(canvas, lines, font, fill=fill)
     return canvas
 
 
-def patch_sections(sections: list[Section], translations: list[str]) -> list[Image.Image]:
+def _save_patch_debug(
+    crop: Image.Image,
+    patched_crop: Image.Image,
+    section_index: int,
+    bubble_index: int,
+) -> None:
+    """Write a bubble's source crop next to its patched result for inspection."""
+    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    stem = f"{section_index:03d}_{bubble_index:03d}"
+    crop.save(DEBUG_DIR / f"crop_{stem}.png")
+    patched_crop.save(DEBUG_DIR / f"patched_{stem}.png")
+
+
+def patch_sections(
+    sections: list[Section], translations: list[str], debug: bool = False
+) -> list[Image.Image]:
     """Draw the translated text into each bubble, walking the chapter with a
     single pointer so bubble and translation order stay aligned.
 
     Returns one patched image per section; the caller decides where to save.
+    In debug mode each bubble crop and its patched version are also written to
+    data/debug, so the fit can be checked without opening the whole PDF.
     """
     font_size = search_default_font_size(sections, translations)
     pointer = 0
     patched_sections = []
-    for section in sections:
+    for section_index, section in enumerate(sections):
         patched = section.image.copy()
-        for item in section.bubbles:
+        for bubble_index, item in enumerate(section.bubbles):
             box = item["box"]
             crop = section.image.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
             points = [
@@ -347,10 +325,11 @@ def patch_sections(sections: list[Section], translations: list[str]) -> list[Ima
             words = translations[pointer].split()
             pointer += 1
 
-            patched.paste(
-                draw_text(words, crop, points, font_size),
-                (int(box["x1"]), int(box["y1"])),
-            )
+            patched_crop = draw_text(words, crop, points, font_size)
+            if debug:
+                _save_patch_debug(crop, patched_crop, section_index, bubble_index)
+
+            patched.paste(patched_crop, (int(box["x1"]), int(box["y1"])))
 
         patched_sections.append(patched)
 
