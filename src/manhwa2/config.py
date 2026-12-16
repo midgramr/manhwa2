@@ -49,6 +49,10 @@ apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
 MASK_BATCH = 16
+# Panels above PANEL_MAX_HEIGHT are sliced into PANEL_SLICE_HEIGHT bands before
+# sectioning, so the box model never runs on one very tall image.
+PANEL_MAX_HEIGHT = 6400
+PANEL_SLICE_HEIGHT = 3200
 
 # best available accelerator
 if torch.cuda.is_available():
@@ -61,4 +65,11 @@ else:
 OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 
 DEFAULT_FONT_SIZE = 24
-SHRINK_FACTOR = 0.92
+# Text is first tried at DEFAULT_FONT_SIZE * FONT_PADDING_FACTOR to leave the
+# bubble some breathing room, then shrunk until it fits without the padding.
+FONT_PADDING_FACTOR = 1
+# Bubble polygons are shrunk towards their centroid: the cover polygon whites
+# out the original text, the smaller text polygon is what translated text is
+# fitted and drawn inside.
+COVER_SHRINK_FACTOR = 0.95
+TEXT_SHRINK_FACTOR = 0.8

@@ -13,7 +13,7 @@ from openrouter import OpenRouter
 from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConfig
 from PIL import Image
 
-from manhwa2.config import LANGUAGE_PROMPT_PATH, OPENROUTER_MODEL, PROMPT_PATH
+from manhwa2.config import DEBUG_DIR, LANGUAGE_PROMPT_PATH, OPENROUTER_MODEL, PROMPT_PATH
 from manhwa2.types import TranslationResult
 
 
@@ -95,12 +95,25 @@ def detect_language(crops: list[Image.Image]) -> str:
     return language
 
 
-def translate_chapter(texts: list[str]) -> list[str]:
+def _write_translation_pairs(texts: list[str], translations: list[str]) -> None:
+    """Write each source text next to its translation for eyeballing in debug runs."""
+    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    blocks = [
+        f"[{index:03d}]\n  src: {text}\n  dst: {translation}"
+        for index, (text, translation) in enumerate(zip(texts, translations))
+    ]
+    (DEBUG_DIR / "translation.txt").write_text("\n\n".join(blocks) + "\n")
+
+
+def translate_chapter(texts: list[str], debug: bool = False) -> list[str]:
     """Translate a whole chapter in one request, one bubble per line.
 
     The chapter is sent as a JSON object with a single `lines` array; the
     response schema fixes minItems/maxItems to the input length so the model
     returns exactly the same number of lines, in the same order.
+
+    In debug mode the source/translation pairs are also written to
+    data/debug/translation.txt, so a run can be inspected without patching.
     """
     template = PROMPT_PATH.read_text()
     prompt = template.format(text=json.dumps({"lines": texts}, ensure_ascii=False))
@@ -133,6 +146,7 @@ def translate_chapter(texts: list[str]) -> list[str]:
 
     translation = [line.translation for line in result.lines]
 
-    # print("raw:", "\n\n".join(texts), sep='\n')
-    # print("translated:", "\n\n".join(translation), sep='\n')
+    if debug:
+        _write_translation_pairs(texts, translation)
+
     return translation

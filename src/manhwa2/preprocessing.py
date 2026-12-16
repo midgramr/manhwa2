@@ -1,5 +1,6 @@
 """Turning downloaded panels into sections, bubble crops and parsed text."""
 
+import shutil
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -49,6 +50,12 @@ def _crop_span(
     return span
 
 
+def clear_debug_output() -> None:
+    """Delete artifacts from a previous debug run so each run starts from a clean dir."""
+    for directory in (config.DEBUG_DIR, config.SECTIONS_DIR):
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def _save_inference_image(
     model: YoloModel, image: Image.Image, detections: list[Detection], path: Path
 ) -> None:
@@ -64,6 +71,18 @@ def _save_sections(sections: list[Image.Image]) -> None:
         section.save(config.SECTIONS_DIR / f"section_{index:03d}.png")
 
 
+def _split_tall_image(image: Image.Image) -> list[Image.Image]:
+    """Slice an oversized panel into fixed-height bands, leaving shorter ones alone."""
+    if image.size[1] <= config.PANEL_MAX_HEIGHT:
+        return [image]
+    return [
+        image.crop(
+            (0, top, image.size[0], min(top + config.PANEL_SLICE_HEIGHT, image.size[1]))
+        )
+        for top in range(0, image.size[1], config.PANEL_SLICE_HEIGHT)
+    ]
+
+
 def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.Image]:
     """Split a chapter into fixed-height vertical sections without cutting a bubble.
 
@@ -75,9 +94,15 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
     A bubble running into an image's bottom seam is cut off there, so when the
     cut lands on such a seam it continues into the next image, past the rest of
     that bubble, instead of ending mid-bubble at the seam.
+
+    Panels taller than PANEL_MAX_HEIGHT are first sliced into bands of
+    PANEL_SLICE_HEIGHT, which keeps each box-model inference to a sane image
+    size; the bands are stitched back together by the same strip logic.
     """
     if not images:
         return []
+
+    images = [band for image in images for band in _split_tall_image(image)]
 
     model = load_model(config.BOX_MODEL)
     boxes = []
@@ -198,9 +223,9 @@ def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult
     objects patch_sections consumes: each Section keeps its image and the raw
     crop_bubbles detections for it.
 
-    In debug mode only the bubble inferences and sectioning run; the saved
-    artifacts are the point, so language detection and OCR are skipped and an
-    empty result is returned.
+    In debug mode the bubble inferences and sections are saved as artifacts, but
+    everything else runs as usual, so the returned texts can still be translated
+    without patching.
     """
     texts: list[str] = []
 
@@ -215,9 +240,6 @@ def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult
                 sections[start:start + config.MASK_BATCH], base_index=start, debug=debug
             )
         )
-
-    if debug:
-        return ParseResult(texts=[], sections=[])
 
     # Collect every candidate crop in reading order before OCR, so the language
     # can be detected from the first five bubbles and reused for the whole chapter.

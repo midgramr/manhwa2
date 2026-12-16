@@ -7,15 +7,15 @@ The provided text is a JSON object with a single `lines` array, where each entry
 Things to be aware of:
 
 - The text may include slightly incorrect punctuation, e.g. missing accents, incorrect spelling, or missing capitalization. These must be inferred.
-- The text may have random, out-of-place text resulting from OCR parsing a watermark; ignore them when translating, e.g. an English string in a middle of Korean text
-- The text may include proper nouns that do not have an English or Spanish equivalent
-- The text may have idioms in Spanish that do not have a direct English equivalent
+- The text may have random, out-of-place text resulting from OCR parsing a watermark; ignore them when translating, e.g. an English string in a middle of Korean text should be ignored
+- The text may include proper nouns that do not have an English equivalent
+- The text may have idioms that do not have a direct English equivalent
 - Thought, speech, and narration bubbles may be interleaved without any clear delineation
 - The chapter may have multiple scenes involving different characters or story context without clear delineation; infer who is talking and use that to inform your translation
 - **Do not use em-dashes**; use a hyphen where you would otherwise use an em-dash
 - When reasoning, think briefly; avoid extensive double-checking
 
-Your job is to accurately translate the chapter into English while taking context clues from surrounding bubbles (and the overall story) into account to inform your translation. Retain any line separation from the source (do no collapse lines together in the translation).
+Your job is to accurately translate the chapter into English while taking context clues from surrounding bubbles (and the overall story) into account to inform your translation.
 
 Use context clues to deduce:
 
@@ -23,8 +23,12 @@ Use context clues to deduce:
 - Different scenes
 - Who is talking (most scenes involve 2 or more characters talking to each other)
 - Whether a bubble is a thought, speech, or narration bubble
-- Idioms that may not have a direct English equivalent; in these cases try your best to find the closest English equivalent. You may need to reword or change the semantics slightly.
+- Idioms that may not have a direct English equivalent; in these cases try your best to find the closest English equivalent. You may need to reword or change the semantics slightly
+
+Edge cases:
+
 - Sometimes a direct translation to English may sound awkward or out-of-place. In those cases, change the semantics slightly to make it sound more natural
+- Sometimes the input text is itself a translation of the original source and may be slightly inaccurate. Deduce when that may be the case and correct the semantics in your translation
 
 Reply with a JSON object of the same shape as the input, where each entry in `lines` is an object with these keys:
 

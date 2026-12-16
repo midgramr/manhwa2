@@ -33,7 +33,7 @@ from manhwa2 import config
 from manhwa2.config import BOX_CONF, BOX_IMGSZ, BOX_MODEL, DEVICE, MASK_BATCH, ROOT
 from manhwa2.html_parser import chapter_pdf_name, extract_image_urls
 from manhwa2.models import ModelConfig, ensure_model, load_model_configs
-from manhwa2.preprocessing import crop_bubbles, download_panels, section_panel
+from manhwa2.preprocessing import clear_debug_output, crop_bubbles, download_panels, section_panel
 
 CACHE_DIR = ROOT / "data" / "eval_cache"
 EVAL_DIR = ROOT / "data" / "evals"
@@ -208,6 +208,8 @@ def main() -> None:
         parser.error(f"unknown model(s): {', '.join(unknown)}")
 
     EVAL_DIR.mkdir(parents=True, exist_ok=True)
+    if args.debug:
+        clear_debug_output()
 
     # Fetch any missing checkpoints -- including the fixed sectioner -- before
     # anything tries to load them, so a fresh checkout bootstraps itself.
