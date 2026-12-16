@@ -1,3 +1,6 @@
+import unicodedata
+
+
 class UnionFind:
     def __init__(self, n):
         self.parent = list(range(n))
@@ -18,3 +21,8 @@ class UnionFind:
         else:
             self.parent[par_y] = par_x
             self.size[par_x] += self.size[par_y]
+
+
+def punctuation_only(text: str) -> bool:
+    chars = [ch for ch in text if not ch.isspace()]
+    return not chars or all(unicodedata.category(ch)[0] in "PS" for ch in chars)

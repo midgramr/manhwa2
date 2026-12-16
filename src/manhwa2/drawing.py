@@ -1,7 +1,6 @@
 """Fitting translated text into bubble masks and rendering the patched pages."""
 
 import statistics
-import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -19,13 +18,8 @@ from manhwa2.config import (
     PDF_PATH,
     TEXT_SHRINK_FACTOR,
 )
-from manhwa2.helpers import UnionFind
+from manhwa2.helpers import UnionFind, punctuation_only
 from manhwa2.types import Section
-
-
-def _punctuation_only(text: str) -> bool:
-    chars = [ch for ch in text if not ch.isspace()]
-    return not chars or all(unicodedata.category(ch)[0] in "PS" for ch in chars)
 
 
 def shrink_polygon(points, factor):
@@ -185,7 +179,7 @@ def search_default_font_size(
         for item in section.bubbles:
             translation = translations[pointer]
             pointer += 1
-            if _punctuation_only(translation):
+            if punctuation_only(translation):
                 continue
             samples.append((section.image, item, translation.split()))
 
@@ -333,7 +327,7 @@ def patch_sections(
 
             translation = translations[pointer]
             pointer += 1
-            if _punctuation_only(translation):
+            if punctuation_only(translation):
                 continue
             words = translation.split()
 
@@ -341,7 +335,15 @@ def patch_sections(
             if debug:
                 _save_patch_debug(crop, patched_crop, section_index, bubble_index)
 
-            patched.paste(patched_crop, (int(box["x1"]), int(box["y1"])))
+            # Only paste inside this bubble's cover polygon: overlapping bubble
+            # boxes would otherwise copy original art back over an earlier patch.
+            cover_mask = Image.new("L", crop.size, 0)
+            ImageDraw.Draw(cover_mask).polygon(
+                shrink_polygon(points, COVER_SHRINK_FACTOR), fill=255
+            )
+            patched.paste(
+                patched_crop, (int(box["x1"]), int(box["y1"])), cover_mask
+            )
 
         patched_sections.append(patched)
 

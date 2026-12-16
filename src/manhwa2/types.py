@@ -49,6 +49,9 @@ class Character(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     name: str = Field(description="The character's name")
+    description: str = Field(
+        description="Short physical description: hair, clothing, distinguishing features"
+    )
     notes: str = Field(
         description="Who they are, relationships, aliases and relevant traits"
     )
