@@ -11,7 +11,7 @@ class Section:
     """A fixed-height slice of a chapter plus every text bubble detected in it."""
 
     image: Image.Image
-    bubbles: list[dict]
+    bubbles: list[tuple]
     texts: list[str]
 
 
@@ -39,6 +39,7 @@ class TranslatedLine(BaseModel):
     # extra="forbid" emits additionalProperties: false; strict enforces types locally
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    index: int = Field(description="The index of the input line this translates")
     translation: str = Field(description="The translated text for this bubble")
 
 

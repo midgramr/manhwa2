@@ -30,7 +30,7 @@ from pathlib import Path
 from PIL import Image
 
 from manhwa2 import config
-from manhwa2.config import DEVICE, MASK_BATCH, ROOT, SEG_CONF, SEG_IMGSZ, SEG_MODEL
+from manhwa2.config import DEVICE, ROOT, SEG_CONF, SEG_IMGSZ, SEG_MODEL
 from manhwa2.html_parser import chapter_pdf_name, extract_image_urls
 from manhwa2.models import ModelConfig, ensure_model, load_model_configs
 from manhwa2.preprocessing import clear_debug_output, crop_bubbles, download_panels, section_panel
@@ -90,12 +90,9 @@ def count_bubbles(sections: list[Image.Image], debug: bool = False) -> tuple[int
     """Run segmentation over pre-cut sections, returning bubble count and confidences."""
     total = 0
     confidences: list[float] = []
-    for start in range(0, len(sections), MASK_BATCH):
-        for bubbles in crop_bubbles(
-            sections[start:start + MASK_BATCH], base_index=start, debug=debug
-        ):
-            total += len(bubbles)
-            confidences.extend(bubble["confidence"] for bubble in bubbles)
+    for bubbles in crop_bubbles(sections, debug=debug):
+        total += len(bubbles)
+        confidences.extend(bubble[2] for bubble in bubbles)
     return total, confidences
 
 

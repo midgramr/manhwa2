@@ -19,6 +19,7 @@ from manhwa2.config import (
     LANGUAGE_PROMPT_PATH,
     OPENROUTER_MODEL,
     PROMPT_PATH,
+    RETRY_PROMPT_PATH,
     TRANSLATION_BATCH_SIZE,
 )
 from manhwa2.helpers import punctuation_only
@@ -130,6 +131,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
     runs can be inspected even if a later batch fails.
     """
     template = PROMPT_PATH.read_text()
+    retry_prompt = RETRY_PROMPT_PATH.read_text()
     context = StoryContext(
         scene="",
         characters=[],
@@ -151,7 +153,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
         keep = [
             index
             for index, text in enumerate(original_texts)
-            if not punctuation_only(text)
+            if not punctuation_only(text) and not text.strip().isdigit()
         ]
         if len(keep) != len(original_texts):
             section.texts = [original_texts[index] for index in keep]
@@ -174,14 +176,19 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                     text for _, section in batch for text in section.texts
                 ]
 
+                indexed_sections = []
+                line_index = 0
+                for _, section in batch:
+                    indexed_lines = []
+                    for text in section.texts:
+                        indexed_lines.append({"index": line_index, "text": text})
+                        line_index += 1
+                    indexed_sections.append({"lines": indexed_lines})
+
                 values = {
                     "context": json.dumps(context.model_dump(), ensure_ascii=False),
                     "text": json.dumps(
-                        {
-                            "sections": [
-                                {"lines": section.texts} for _, section in batch
-                            ]
-                        },
+                        {"sections": indexed_sections},
                         ensure_ascii=False,
                     ),
                 }
@@ -197,12 +204,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                 for attempt in range(2):
                     attempt_prompt = prompt
                     if attempt:
-                        attempt_prompt += (
-                            "\n\nYour previous reply translated a non-punctuation source "
-                            "line as punctuation or an ellipsis. Translate every actual "
-                            "line from <raw_text>; ignore extra bubbles visible in the "
-                            "images that are not in <raw_text>."
-                        )
+                        attempt_prompt += "\n\n" + retry_prompt
                     image_parts = [
                         {
                             "type": "image_url",
@@ -220,9 +222,9 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                             ],
                         }],
                         provider={"require_parameters": True},
-                        reasoning_effort="none",
+                        reasoning_effort="low",
                         presence_penalty=1.5,
-                        temperature=0.3,
+                        # temperature=0.3,
                         top_p=0.95,
                         response_format=ChatFormatJSONSchemaConfig(
                             type="json_schema",
@@ -235,15 +237,34 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                     )
                     content = cast(str, response.choices[0].message.content)
                     result = TranslationResult.model_validate_json(content)
-                    batch_translations = [line.translation for line in result.lines]
+                    expected_indices = list(range(len(all_sources)))
+                    indices_valid = (
+                        len(result.lines) == len(all_sources)
+                        and sorted(line.index for line in result.lines)
+                        == expected_indices
+                    )
+                    if indices_valid:
+                        by_index = {line.index: line.translation for line in result.lines}
+                        batch_translations = [
+                            by_index[index] for index in expected_indices
+                        ]
+                    else:
+                        batch_translations = []
                     invalid = [
                         index
                         for index, translation in enumerate(batch_translations)
                         if punctuation_only(translation)
                     ]
-                    if not invalid:
+                    if indices_valid and not invalid:
                         break
                     if attempt == 1:
+                        if not indices_valid:
+                            raise ValueError(
+                                f"Line indices did not match batch ending at "
+                                f"section {batch[-1][0]}: got "
+                                f"{[line.index for line in result.lines]!r}, expected "
+                                f"{expected_indices!r}"
+                            )
                         raise ValueError(
                             f"Punctuation-only translation for batch ending at "
                             f"section {batch[-1][0]} lines {invalid}: "

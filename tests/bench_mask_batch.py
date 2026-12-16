@@ -43,8 +43,7 @@ def load_images() -> list[Image.Image]:
 def time_batch(sections: list[Image.Image], batch_size: int) -> float:
     """Return seconds per section for one pass at the given batch size."""
     start = time.perf_counter()
-    for offset in range(0, len(sections), batch_size):
-        crop_bubbles(sections[offset:offset + batch_size])
+    crop_bubbles(sections, batch=batch_size)
     return time.perf_counter() - start
 
 
