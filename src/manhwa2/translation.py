@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -14,7 +15,7 @@ from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConf
 from PIL import Image
 
 from manhwa2.config import DEBUG_DIR, LANGUAGE_PROMPT_PATH, OPENROUTER_MODEL, PROMPT_PATH
-from manhwa2.types import TranslationResult
+from manhwa2.types import Section, StoryContext, TranslationResult
 
 
 def _supported_language_codes() -> tuple[str, ...]:
@@ -95,58 +96,134 @@ def detect_language(crops: list[Image.Image]) -> str:
     return language
 
 
-def _write_translation_pairs(texts: list[str], translations: list[str]) -> None:
-    """Write each source text next to its translation for eyeballing in debug runs."""
-    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
-    blocks = [
-        f"[{index:03d}]\n  src: {text}\n  dst: {translation}"
-        for index, (text, translation) in enumerate(zip(texts, translations))
-    ]
-    (DEBUG_DIR / "translation.txt").write_text("\n\n".join(blocks) + "\n")
+def _translation_pair_block(index: int, text: str, translation: str) -> str:
+    """Format one source/translation pair for eyeballing in debug runs."""
+    return f"[{index:03d}]\n  src: {text}\n  dst: {translation}\n\n"
 
 
-def translate_chapter(texts: list[str], debug: bool = False) -> list[str]:
-    """Translate a whole chapter in one request, one bubble per line.
+def _story_context_block(section_index: int, context: StoryContext) -> str:
+    """Format one section's updated story context for eyeballing in debug runs."""
+    body = json.dumps(context.model_dump(), ensure_ascii=False, indent=2)
+    return f"[section {section_index:03d}]\n{body}\n\n"
 
-    The chapter is sent as a JSON object with a single `lines` array; the
-    response schema fixes minItems/maxItems to the input length so the model
-    returns exactly the same number of lines, in the same order.
 
-    In debug mode the source/translation pairs are also written to
-    data/debug/translation.txt, so a run can be inspected without patching.
+def _parse_translation_result(content: str) -> TranslationResult:
+    """Parse the model's JSON reply, tolerating extra fields and markdown fences."""
+    start, end = content.find("{"), content.rfind("}")
+    if start == -1 or end < start:
+        raise ValueError(f"Model returned no JSON object: {content!r}")
+    data = json.loads(content[start:end + 1])
+
+    # Models occasionally emit null for empty lists; normalise before validation.
+    context = data.get("story_context")
+    if isinstance(context, dict):
+        for key in ("characters", "recent_speakers", "open_threads"):
+            if context.get(key) is None:
+                context[key] = []
+        if context.get("scene") is None:
+            context["scene"] = ""
+    for line in data.get("lines", []):
+        if isinstance(line, dict) and line.get("translation") is None:
+            line["translation"] = ""
+
+    return TranslationResult.model_validate(data, extra="ignore")
+
+
+def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]:
+    """Translate a chapter section by section, carrying story context forward.
+
+    Each request sends the current section image, its parsed text lines and the
+    story context from the previous section. The response holds the section's
+    translations and an updated context block for the next request. Sections
+    with no bubbles are skipped so the context is not disturbed by empty pages.
+
+    In debug mode each completed section is appended immediately to
+    data/debug/translation.txt and data/debug/story_context.txt, so partial
+    runs can be inspected even if a later section fails.
     """
     template = PROMPT_PATH.read_text()
-    prompt = template.format(text=json.dumps({"lines": texts}, ensure_ascii=False))
+    context = StoryContext(
+        scene="",
+        characters=[],
+        recent_speakers=[],
+        open_threads=[],
+    )
 
-    schema = TranslationResult.model_json_schema()
-    lines = schema["properties"]["lines"]
-    lines["minItems"] = len(texts)
-    lines["maxItems"] = len(texts)
+    translations: list[str] = []
+    next_line = 0
 
-    with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
-        response = client.chat.send(
-            model=OPENROUTER_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            provider={"require_parameters": True},
-            reasoning_effort="low",
-            presence_penalty=1.5,
-            temperature=0.3,
-            top_p=0.95,
-            response_format=ChatFormatJSONSchemaConfig(
-                type="json_schema",
-                json_schema=ChatJSONSchemaConfig(
-                    name="chapter_translation",
-                    strict=True,
-                    schema_=schema,
-                ),
-            ),
-        )
-    content = cast(str, response.choices[0].message.content)
-    result = TranslationResult.model_validate_json(content)
-
-    translation = [line.translation for line in result.lines]
-
+    translation_file = context_file = None
     if debug:
-        _write_translation_pairs(texts, translation)
+        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+        translation_file = (DEBUG_DIR / "translation.txt").open("w")
+        context_file = (DEBUG_DIR / "story_context.txt").open("w")
 
-    return translation
+    try:
+        with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
+            for section_index, section in enumerate(sections):
+                if not section.texts:
+                    continue
+
+                values = {
+                    "context": json.dumps(context.model_dump(), ensure_ascii=False),
+                    "text": json.dumps({"lines": section.texts}, ensure_ascii=False),
+                }
+                prompt = re.sub(
+                    r"\{(context|text)\}", lambda match: values[match.group(1)], template
+                )
+
+                schema = TranslationResult.model_json_schema()
+                lines = schema["properties"]["lines"]
+                lines["minItems"] = len(section.texts)
+                lines["maxItems"] = len(section.texts)
+
+                response = client.chat.send(
+                    model=OPENROUTER_MODEL,
+                    messages=[{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": _image_data_url(section.image)},
+                            },
+                        ],
+                    }],
+                    provider={"require_parameters": True},
+                    reasoning_effort="low",
+                    presence_penalty=1.5,
+                    temperature=0.3,
+                    top_p=0.95,
+                    response_format=ChatFormatJSONSchemaConfig(
+                        type="json_schema",
+                        json_schema=ChatJSONSchemaConfig(
+                            name="section_translation",
+                            strict=True,
+                            schema_=schema,
+                        ),
+                    ),
+                )
+                content = cast(str, response.choices[0].message.content)
+                result = _parse_translation_result(content)
+
+                context = result.story_context
+                section_translations = [line.translation for line in result.lines]
+                translations.extend(section_translations)
+
+                if debug:
+                    assert translation_file is not None and context_file is not None
+                    for text, translation in zip(section.texts, section_translations):
+                        translation_file.write(
+                            _translation_pair_block(next_line, text, translation)
+                        )
+                        next_line += 1
+                    translation_file.flush()
+                    context_file.write(_story_context_block(section_index, context))
+                    context_file.flush()
+    finally:
+        if translation_file is not None:
+            translation_file.close()
+        if context_file is not None:
+            context_file.close()
+
+    return translations
