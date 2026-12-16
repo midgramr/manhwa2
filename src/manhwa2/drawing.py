@@ -173,7 +173,7 @@ def search_default_font_size(
     translated text; the median of those sizes, scaled by 0.5, becomes the
     default.
     """
-    samples: list[tuple[Image.Image, dict, list[str]]] = []
+    samples: list[tuple[Image.Image, tuple, list[str]]] = []
     pointer = 0
     for section in sections:
         for item in section.bubbles:
@@ -192,12 +192,10 @@ def search_default_font_size(
 
     sizes: list[int] = []
     for image, item, words in samples:
-        box = item["box"]
-        crop = image.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
-        points = [
-            (x - box["x1"], py - box["y1"])
-            for x, py in zip(item["segments"]["x"], item["segments"]["y"])
-        ]
+        box, polygon, _ = item
+        x1, y1, x2, y2 = (float(value) for value in box)
+        crop = image.crop((x1, y1, x2, y2))
+        points = [(x - x1, py - y1) for x, py in polygon]
 
         mask = Image.new("L", crop.size, 0)
         ImageDraw.Draw(mask).polygon(shrink_polygon(points, TEXT_SHRINK_FACTOR), fill=255)
@@ -318,12 +316,10 @@ def patch_sections(
     for section_index, section in enumerate(sections):
         patched = section.image.copy()
         for bubble_index, item in enumerate(section.bubbles):
-            box = item["box"]
-            crop = section.image.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
-            points = [
-                (x - box["x1"], py - box["y1"])
-                for x, py in zip(item["segments"]["x"], item["segments"]["y"])
-            ]
+            box, polygon, _ = item
+            x1, y1, x2, y2 = (float(value) for value in box)
+            crop = section.image.crop((x1, y1, x2, y2))
+            points = [(x - x1, py - y1) for x, py in polygon]
 
             translation = translations[pointer]
             pointer += 1
@@ -341,9 +337,7 @@ def patch_sections(
             ImageDraw.Draw(cover_mask).polygon(
                 shrink_polygon(points, COVER_SHRINK_FACTOR), fill=255
             )
-            patched.paste(
-                patched_crop, (int(box["x1"]), int(box["y1"])), cover_mask
-            )
+            patched.paste(patched_crop, (int(x1), int(y1)), cover_mask)
 
         patched_sections.append(patched)
 

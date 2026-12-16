@@ -5,7 +5,7 @@
   "task": "segment",
   "bubble_class": 0,
   "imgsz": 640,
-  "conf": 0.25,
+  "conf": 0.75,
   "iou": 0.7,
   "note": "0=speech bubble; YOLOv8m-seg fine-tuned from speech-bubble-seg on manhwa-bubbles v1 (90 epochs, early stop, best @70); val mAP50 0.982 / mask mAP50 0.982"
 }

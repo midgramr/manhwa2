@@ -10,8 +10,7 @@ from ocrmac import ocrmac
 from PIL import Image, ImageDraw
 
 from manhwa2 import config
-from manhwa2.models import YoloModel, load_model
-from manhwa2.models.base import Detection
+from manhwa2.models import load_model
 from manhwa2.translation import detect_language
 from manhwa2.types import BubbleResult, ParseResult, Section
 
@@ -56,12 +55,10 @@ def clear_debug_output() -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def _save_inference_image(
-    model: YoloModel, image: Image.Image, detections: list[Detection], path: Path
-) -> None:
-    """Render a model's detections over their source image and write it to disk."""
+def _save_inference_image(result, path: Path) -> None:
+    """Write a model result's built-in annotated image to disk."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    model.render(image, detections).save(path)
+    result.save(filename=str(path))
 
 
 def _save_sections(sections: list[Image.Image]) -> None:
@@ -69,6 +66,14 @@ def _save_sections(sections: list[Image.Image]) -> None:
     config.SECTIONS_DIR.mkdir(parents=True, exist_ok=True)
     for index, section in enumerate(sections):
         section.save(config.SECTIONS_DIR / f"section_{index:03d}.png")
+
+
+def _predict(model, images: list[Image.Image], batch: int, **kwargs) -> list:
+    """Run predict in explicit batches; ultralytics puts a whole PIL list in one batch."""
+    results = []
+    for start in range(0, len(images), batch):
+        results.extend(model.predict(images[start : start + batch], **kwargs))
+    return results
 
 
 def _split_panel(image: Image.Image) -> list[Image.Image]:
@@ -100,35 +105,36 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
     images = [chunk for image in images for chunk in _split_panel(image)]
 
     model = load_model(config.SEG_MODEL)
+    results = _predict(
+        model,
+        images,
+        batch=config.MASK_BATCH,
+        conf=config.SEG_CONF,
+        iou=config.SEG_IOU,
+        imgsz=config.SEG_IMGSZ,
+        device=config.DEVICE,
+        rect=True,
+        retina_masks=True,
+        verbose=False,
+    )
     boxes = []
     offsets = []
     offset = 0
-    for index, image in enumerate(images):
+    for index, (image, result) in enumerate(zip(images, results)):
         offsets.append(offset)
-        detections = model.predict(
-            [image],
-            conf=config.SEG_CONF,
-            iou=config.SEG_IOU,
-            imgsz=config.SEG_IMGSZ,
-            device=config.DEVICE,
-        )[0]
         if debug:
-            _save_inference_image(
-                model, image, detections, config.DEBUG_DIR / f"boxes_{index:03d}.png"
-            )
-        for item in detections:
-            if item["class"] != config.SEG_BUBBLE_CLASS:
+            _save_inference_image(result, config.DEBUG_DIR / f"boxes_{index:03d}.png")
+        for xyxy, cls in zip(result.boxes.xyxy, result.boxes.cls):
+            if int(cls) != config.SEG_BUBBLE_CLASS:
                 continue
-            box = item["box"]
-            boxes.append(
-                {**box, "y1": box["y1"] + offset, "y2": box["y2"] + offset}
-            )
+            x1, y1, x2, y2 = xyxy.tolist()
+            boxes.append((x1, y1 + offset, x2, y2 + offset))
         offset += image.size[1]
     height = offset
     # Strip coordinates of every chunk's bottom edge, i.e. of each seam.
     seams = [offset + image.size[1] for offset, image in zip(offsets, images)]
 
-    boxes.sort(key=lambda box: box["y1"])
+    boxes.sort(key=lambda box: box[1])
 
     prev_y = 0.0
     i = 0
@@ -137,8 +143,8 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
         # Start from the fixed-height target, then extend it to the furthest
         # end of every bubble starting before the cut, so none is split open.
         cut = min(prev_y + config.SECTION_HEIGHT, height)
-        while i < len(boxes) and boxes[i]["y1"] < cut:
-            cut = max(cut, min(boxes[i]["y2"], height))
+        while i < len(boxes) and boxes[i][1] < cut:
+            cut = max(cut, min(boxes[i][3], height))
             i += 1
 
         # A cut landing on a seam with a bubble ending flush against it means
@@ -146,10 +152,10 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
         # Carry the cut over the seam and past that bubble, so it stays whole.
         seam = next((edge for edge in seams if abs(edge - cut) <= EDGE_MARGIN), None)
         if seam is not None and any(
-            abs(box["y2"] - seam) <= EDGE_MARGIN for box in boxes
+            abs(box[3] - seam) <= EDGE_MARGIN for box in boxes
         ):
-            while i < len(boxes) and boxes[i]["y1"] <= seam + EDGE_MARGIN:
-                cut = max(cut, min(boxes[i]["y2"], height))
+            while i < len(boxes) and boxes[i][1] <= seam + EDGE_MARGIN:
+                cut = max(cut, min(boxes[i][3], height))
                 i += 1
 
         sections.append(_crop_span(images, offsets, prev_y, cut))
@@ -162,28 +168,46 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
 
 
 def crop_bubbles(
-    sections: list[Image.Image], base_index: int = 0, debug: bool = False
-) -> list[list[dict]]:
-    """Run the segmentation model on a batch of sections and return bubble detections per section."""
+    sections: list[Image.Image],
+    base_index: int = 0,
+    debug: bool = False,
+    batch: int = config.MASK_BATCH,
+) -> list[list[tuple]]:
+    """Run the segmentation model on sections and return bubble detections per section."""
     model = load_model(config.SEG_MODEL)
-    results = model.predict(
+    results = _predict(
+        model,
         sections,
+        batch=batch,
         conf=config.SEG_CONF,
         iou=config.SEG_IOU,
         imgsz=config.SEG_IMGSZ,
         device=config.DEVICE,
+        rect=True,
+        retina_masks=True,
+        verbose=False,
     )
     batches = []
-    for index, detections in enumerate(results):
+    for index, result in enumerate(results):
         if debug:
             _save_inference_image(
-                model,
-                sections[index],
-                detections,
+                result,
                 config.DEBUG_DIR / f"segments_{base_index + index:03d}.png",
             )
-        bubbles = [item for item in detections if item["class"] == config.SEG_BUBBLE_CLASS]
-        bubbles.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
+        boxes = result.boxes
+        masks = result.masks
+        bubbles = []
+        for index in range(len(boxes)):
+            if int(boxes.cls[index]) != config.SEG_BUBBLE_CLASS:
+                continue
+            box = boxes.xyxy[index].cpu().numpy()
+            if masks is not None:
+                polygon = masks.xy[index]
+            else:
+                x1, y1, x2, y2 = box
+                polygon = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+            bubbles.append((box, polygon, float(boxes.conf[index])))
+        bubbles.sort(key=lambda item: (item[0][1], item[0][0]))
         batches.append(bubbles)
     return batches
 
@@ -209,6 +233,11 @@ def parse_text(
         image = isolated
 
     lines = ocrmac.OCR(image, detail=False, language_preference=[language]).recognize()
+    if not lines:
+        enlarged = image.resize((image.width * 3, image.height * 3), Image.LANCZOS)
+        lines = ocrmac.OCR(
+            enlarged, detail=False, language_preference=[language]
+        ).recognize()
     text = " ".join(lines).strip()
     return BubbleResult(is_bubble=bool(text), parsed_text=text)
 
@@ -226,32 +255,22 @@ def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult
     """
     texts: list[str] = []
 
-    # Segment the whole chapter first, then run the mask model over flat batches
-    # of sections; detections stay aligned with the section list.
+    # Segment the whole chapter first, then run the mask model over all
+    # sections; detections stay aligned with the section list.
     sections = section_panel(images, debug=debug)
-
-    detections: list[list[dict]] = []
-    for start in range(0, len(sections), config.MASK_BATCH):
-        detections.extend(
-            crop_bubbles(
-                sections[start:start + config.MASK_BATCH], base_index=start, debug=debug
-            )
-        )
+    detections = crop_bubbles(sections, debug=debug)
 
     # Collect every candidate crop in reading order before OCR, so the language
     # can be detected from the first five bubbles and reused for the whole chapter.
-    candidates: list[tuple[int, Image.Image, list[tuple[float, float]], dict]] = []
+    candidates: list[tuple[int, Image.Image, list[tuple[float, float]], tuple]] = []
     for section_index, section in enumerate(sections):
         for item in detections[section_index]:
-            box = item["box"]
-            crop = section.crop((box["x1"], box["y1"], box["x2"], box["y2"]))
+            box, polygon, _ = item
+            x1, y1, x2, y2 = (float(value) for value in box)
+            crop = section.crop((x1, y1, x2, y2))
 
             # Bubble mask coordinates are in section space; shift them into crop space
-            segments = item["segments"]
-            points = [
-                (x - box["x1"], y - box["y1"])
-                for x, y in zip(segments["x"], segments["y"])
-            ]
+            points = [(x - x1, y - y1) for x, y in polygon]
             candidates.append((section_index, crop, points, item))
 
     language = detect_language([crop for _, crop, _, _ in candidates[:5]])

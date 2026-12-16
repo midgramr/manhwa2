@@ -2,7 +2,7 @@
 
 import urllib.request
 
-from manhwa2.hosts import host_for
+from manhwa2.hosts import host_for, normalize_url
 
 
 def is_supported(url: str) -> bool:
@@ -15,7 +15,7 @@ def chapter_pdf_name(url: str) -> str:
     host = host_for(url)
     if host is None:
         raise ValueError(f"Unsupported domain: {url}")
-    return host.pdf_name(url)
+    return host.pdf_name(normalize_url(url))
 
 
 def extract_image_urls(url: str) -> list[str]:
@@ -24,7 +24,9 @@ def extract_image_urls(url: str) -> list[str]:
     if host is None:
         raise ValueError(f"Unsupported domain: {url}")
 
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    request = urllib.request.Request(
+        normalize_url(url), headers={"User-Agent": "Mozilla/5.0"}
+    )
     with urllib.request.urlopen(request) as response:
         html = response.read().decode("utf-8", errors="replace")
 

@@ -35,14 +35,24 @@ def _discover() -> dict[str, Host]:
 HOSTS: dict[str, Host] = _discover()
 
 
+def normalize_url(url: str) -> str:
+    """Add an https:// scheme when the URL has none."""
+    return url if "://" in url else f"https://{url}"
+
+
 def host_for(url: str) -> Host | None:
-    """The host entry matching a URL's domain or one of its subdomains."""
-    domain = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+    """The host entry matching a URL's domain or one of its subdomains.
+
+    Accepts bare domains (no scheme) and an optional ``www.`` prefix.
+    """
+    netloc = urlparse(normalize_url(url)).netloc
+    domain = netloc.split("@")[-1].split(":")[0].lower().removeprefix("www.")
     return next(
         (
             host
             for host_domain, host in HOSTS.items()
-            if domain == host_domain or domain.endswith(f".{host_domain}")
+            if domain == host_domain.removeprefix("www.")
+            or domain.endswith(f".{host_domain.removeprefix('www.')}")
         ),
         None,
     )
