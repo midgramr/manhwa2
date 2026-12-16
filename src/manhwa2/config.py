@@ -10,7 +10,7 @@ MODELS_DIR = ROOT / "models"
 MODELS_BIN_DIR = MODELS_DIR / "bin"
 CONFIG_DIR = MODELS_DIR / "configs"
 FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
-PROMPT_PATH = ROOT / "prompts" / "translate.txt"
+PROMPT_PATH = ROOT / "prompts" / "translate_context.txt"
 VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
 LANGUAGE_PROMPT_PATH = ROOT / "prompts" / "language.txt"
 DATA_DIR = ROOT / "data"
@@ -55,7 +55,7 @@ elif torch.backends.mps.is_available():
 else:
     DEVICE = "cpu"
 
-OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 
 DEFAULT_FONT_SIZE = 24
 # Text is first tried at DEFAULT_FONT_SIZE * FONT_PADDING_FACTOR to leave the
