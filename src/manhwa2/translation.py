@@ -15,7 +15,7 @@ from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConf
 from PIL import Image
 
 from manhwa2.config import (
-    DEBUG_DIR,
+    DETECTIONS_DIR,
     LANGUAGE_PROMPT_PATH,
     OPENROUTER_MODEL,
     PROMPT_PATH,
@@ -127,7 +127,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
     the context is not disturbed by empty pages.
 
     In debug mode each completed batch is appended immediately to
-    data/debug/translation.txt and data/debug/story_context.txt, so partial
+    debug/detections/translation.txt and debug/detections/story_context.txt, so partial
     runs can be inspected even if a later batch fails.
     """
     template = PROMPT_PATH.read_text()
@@ -144,9 +144,9 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
 
     translation_file = context_file = None
     if debug:
-        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
-        translation_file = (DEBUG_DIR / "translation.txt").open("w")
-        context_file = (DEBUG_DIR / "story_context.txt").open("w")
+        DETECTIONS_DIR.mkdir(parents=True, exist_ok=True)
+        translation_file = (DETECTIONS_DIR / "translation.txt").open("w")
+        context_file = (DETECTIONS_DIR / "story_context.txt").open("w")
 
     for section in sections:
         original_texts = section.texts

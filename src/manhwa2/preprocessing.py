@@ -51,7 +51,11 @@ def _crop_span(
 
 def clear_debug_output() -> None:
     """Delete artifacts from a previous debug run so each run starts from a clean dir."""
-    for directory in (config.DEBUG_DIR, config.SECTIONS_DIR):
+    for directory in (
+        config.DETECTIONS_DIR,
+        config.SECTIONS_DIR,
+        config.PATCH_DEBUG_DIR,
+    ):
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -123,7 +127,7 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
     for index, (image, result) in enumerate(zip(images, results)):
         offsets.append(offset)
         if debug:
-            _save_inference_image(result, config.DEBUG_DIR / f"boxes_{index:03d}.png")
+            _save_inference_image(result, config.DETECTIONS_DIR / f"boxes_{index:03d}.png")
         for xyxy, cls in zip(result.boxes.xyxy, result.boxes.cls):
             if int(cls) != config.SEG_BUBBLE_CLASS:
                 continue
@@ -192,7 +196,7 @@ def crop_bubbles(
         if debug:
             _save_inference_image(
                 result,
-                config.DEBUG_DIR / f"segments_{base_index + index:03d}.png",
+                config.DETECTIONS_DIR / f"segments_{base_index + index:03d}.png",
             )
         boxes = result.boxes
         masks = result.masks

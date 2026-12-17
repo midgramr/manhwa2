@@ -1,4 +1,5 @@
-data/
+debug/
+patched/
 training/raw
 training/dataset
 training/runs/

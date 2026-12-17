@@ -1,6 +1,6 @@
 # Manhwa Translator
 
-Given a link to a manhwa chapter on a supported website, this translator downloads the images the inroder, translates them, and outputs the translated chapter to data/
+Given a link to a manhwa chapter on a supported website, this translator downloads the images the inroder, translates them, and outputs the translated chapter to patched/
 
 ## Notes
 
