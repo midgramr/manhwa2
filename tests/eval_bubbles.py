@@ -1,6 +1,6 @@
 """Count speech bubbles per chapter with each downloaded segmentation model.
 
-Downloads each chapter's panels (caching them under data/eval_cache so reruns
+Downloads each chapter's panels (caching them under debug/eval_cache so reruns
 and cross-model comparisons use identical inputs), then runs the real pipeline
 sectioning + segmentation path for every model and reports the bubble count per
 chapter.
@@ -15,7 +15,7 @@ card and the source file to fetch it from). Any checkpoint missing from
 sectioning model is held fixed for every run so the segmentation models see
 byte-identical sections and their counts are comparable.
 
-Results are written to data/evals/<model>.json plus a combined summary.json.
+Results are written to debug/evals/<model>.json plus a combined summary.json.
 
 Run with: uv run python tests/eval_bubbles.py [--model NAME ...] [--conf C]
 """
@@ -35,8 +35,8 @@ from manhwa2.html_parser import chapter_pdf_name, extract_image_urls
 from manhwa2.models import ModelConfig, ensure_model, load_model_configs
 from manhwa2.preprocessing import clear_debug_output, crop_bubbles, download_panels, section_panel
 
-CACHE_DIR = ROOT / "data" / "eval_cache"
-EVAL_DIR = ROOT / "data" / "evals"
+CACHE_DIR = ROOT / "debug" / "eval_cache"
+EVAL_DIR = ROOT / "debug" / "evals"
 
 CHAPTERS = [
     "https://mangaforfree.com/manga/a-quiet-cat/chapter-33-raw/",
@@ -195,7 +195,7 @@ def main() -> None:
     parser.add_argument("--conf", type=float, help="override SEG_CONF for every model")
     parser.add_argument("--iou", type=float, help="override SEG_IOU for every model")
     parser.add_argument("--imgsz", type=int, help="override SEG_IMGSZ for every model")
-    parser.add_argument("--debug", action="store_true", help="save inference overlays to data/debug")
+    parser.add_argument("--debug", action="store_true", help="save inference overlays to debug/detections")
     args = parser.parse_args()
 
     model_configs = load_model_configs()

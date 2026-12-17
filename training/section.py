@@ -16,7 +16,7 @@ def _chapter_slug(url: str) -> str:
 
 
 def save_raw_sections(urls: list[str], verbose: bool = False) -> None:
-    """Run sectioning for every chapter URL and write the crops under data/training/raw."""
+    """Run sectioning for every chapter URL and write the crops under debug/training/raw."""
     for url in urls:
         if not is_supported(url):
             typer.echo(f"Unsupported domain: {url}", err=True)
@@ -54,7 +54,7 @@ def main(
         help="Print progress messages.",
     ),
 ) -> None:
-    """Section the chapters at the given URLs and save raw sections under data/training/raw."""
+    """Section the chapters at the given URLs and save raw sections under debug/training/raw."""
     save_raw_sections(urls, verbose=verbose)
 
 

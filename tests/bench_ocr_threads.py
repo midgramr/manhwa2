@@ -1,6 +1,6 @@
 """Benchmark ocrmac.OCR across thread-pool sizes on the saved bubble crops.
 
-Each crop in data/crops is run through the same parse_text path the pipeline
+Each crop in debug/crops is run through the same parse_text path the pipeline
 uses, once per worker count, to see whether Vision releases the GIL (and uses
 enough CPU) for threading to help, and where throughput saturates.
 
