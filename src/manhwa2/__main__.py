@@ -19,13 +19,19 @@ def main(
         False,
         "--debug",
         is_flag=True,
-        help="Save the bubble inferences, sections and source/translation pairs to debug/detections as well as the patched PDF.",
+        help="Save the bubble inferences, sections and source/translation pairs to debug/ as well as the patched PDF.",
     ),
     verbose: bool = typer.Option(
         False,
         "--verbose",
         is_flag=True,
         help="Print progress messages.",
+    ),
+    bubble_inference_only: bool = typer.Option(
+        False,
+        "--bubble-inference-only",
+        is_flag=True,
+        help="Only run bubble inference and OCR, save the detections and OCR text to debug/detections and debug/text, then exit.",
     ),
     output: Path = typer.Option(
         PATCHED_DIR,
@@ -49,8 +55,14 @@ def main(
 
     images = [Image.open(stream).convert("RGB") for stream in download_panels(urls)]
 
-    if debug:
+    if debug or bubble_inference_only:
         clear_debug_output()
+
+    if bubble_inference_only:
+        if verbose:
+            print("Running bubble inference...")
+        parse_bubbles(images, debug=True)
+        return
 
     if verbose:
         print("Parsing bubbles...")
