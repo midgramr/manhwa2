@@ -17,6 +17,7 @@ from PIL import Image
 from manhwa2.config import (
     LANGUAGE_PROMPT_PATH,
     OPENROUTER_MODEL,
+    OPENROUTER_PROVIDER,
     PROMPT_PATH,
     RETRY_PROMPT_PATH,
     TEXT_DIR,
@@ -57,7 +58,7 @@ def _request_language(client: OpenRouter, image: Image.Image) -> str:
             ],
         }],
         presence_penalty=1.5,
-        provider={"require_parameters": True},
+        provider=OPENROUTER_PROVIDER,
         reasoning_effort="low",
         temperature=0.0,
         response_format=ChatFormatJSONSchemaConfig(
@@ -221,7 +222,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                                 *image_parts,
                             ],
                         }],
-                        provider={"require_parameters": True},
+                        provider=OPENROUTER_PROVIDER,
                         reasoning_effort="low",
                         presence_penalty=1.5,
                         # temperature=0.3,

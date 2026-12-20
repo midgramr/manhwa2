@@ -61,6 +61,20 @@ else:
     DEVICE = "cpu"
 
 OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+# Routing prefs shared by every OpenRouter call: only providers that support
+# all request parameters, do not collect prompts, and retain no data (ZDR).
+# Pinned to specific standard endpoints (no fast/priority tiers).
+OPENROUTER_PROVIDER = {
+    "require_parameters": True,
+    "data_collection": "deny",
+    "zdr": True,
+    "only": [
+        "particle-ai/us",
+        "morph/fp8",
+        "coreweave/fp8",
+        "parasail/fp8",
+    ],
+}
 
 DEFAULT_FONT_SIZE = 24
 # Text is first tried at DEFAULT_FONT_SIZE * FONT_PADDING_FACTOR to leave the
