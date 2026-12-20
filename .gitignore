@@ -1,9 +1,9 @@
 debug/
 patched/
 training/raw
-training/dataset
+training/dataset*
 training/runs/
-training/train.log
+training/train*.log
 
 # Model weights are fetched on demand (see models/configs/); only the configs are tracked.
 models/bin

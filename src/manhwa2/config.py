@@ -20,7 +20,7 @@ TEXT_DIR = DEBUG_DIR / "text"
 CROP_DIR = DEBUG_DIR / "crops"
 SECTIONS_DIR = DEBUG_DIR / "sections"
 PATCH_DEBUG_DIR = DEBUG_DIR / "patched"
-TRAINING_DIR = DEBUG_DIR / "training"
+TRAINING_DIR = ROOT / "training"
 TRAINING_RAW_DIR = TRAINING_DIR / "raw"
 PATCHED_DIR = ROOT / "patched"
 PDF_PATH = PATCHED_DIR / "chapter.pdf"
@@ -45,7 +45,7 @@ def apply_model_config(name: str, prefix: str) -> None:
 
 
 # One segmentation model detects bubbles for both sectioning and bubble crops.
-SEG_MODEL = "speech-bubble-seg-manhwa-v1.pt"
+SEG_MODEL = "speech-bubble-seg-manhwa-v2.pt"
 apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
