@@ -1,7 +1,6 @@
 """Fitting translated text into bubble masks and rendering the patched pages."""
 
 import statistics
-from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +17,7 @@ from manhwa2.config import (
     PDF_PATH,
     TEXT_SHRINK_FACTOR,
 )
-from manhwa2.helpers import UnionFind, punctuation_only
+from manhwa2.helpers import punctuation_only
 from manhwa2.types import Section
 
 
@@ -224,30 +223,16 @@ def text_color(r, g, b):
 def get_bubble_colors(crop, points):
     """Return the (background, text) colours of a bubble crop.
 
-    `points` is the bubble polygon in crop coordinates. The background is the
-    largest connected region of equal-coloured pixels inside the polygon, so
-    text and anti-aliased edges fall out as smaller regions.
+    `points` is the bubble polygon in crop coordinates. Taking the per-channel
+    median ignores text and anti-aliased edges as long as they cover less than
+    half the bubble, and lands in the middle of a gradient fill.
     """
     mask = Image.new("L", crop.size, 0)
     ImageDraw.Draw(mask).polygon(points, fill=255)
     inside = np.array(mask) > 127
 
-    px = list(crop.convert("RGB").getdata())
-    w, h = crop.size
-    dsu = UnionFind(w * h)
-    for row in range(h):
-        for col in range(w):
-            if not inside[row][col]:
-                continue
-            i = row * w + col
-            if row > 0 and px[i] == px[i - w]:
-                dsu.union(i, i - w)
-            if col > 0 and px[i] == px[i - 1]:
-                dsu.union(i, i - 1)
-
-    flat = inside.ravel()
-    roots = Counter(dsu.find(i) for i in range(w * h) if flat[i])
-    bg = px[roots.most_common(1)[0][0]]
+    pixels = np.asarray(crop.convert("RGB"))[inside]
+    bg = tuple(int(v) for v in np.median(pixels, axis=0))
     return bg, text_color(*bg)
 
 
