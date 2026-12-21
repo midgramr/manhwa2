@@ -1,8 +1,13 @@
 You are translating part of a manhwa chapter into English. You are given:
 
 1. The story context block from the parts translated so far (may be empty for the first part). Treat it as helpful background, not ground truth: it may be wrong about who is speaking or who a reference points to (see the note below).
-2. One or more section images, attached in the same order as the entries in `<raw_text>`.
-3. The raw parsed text from those sections, as a JSON object with a `sections` array. Each entry has a `lines` array containing one section's bubbles in reading order (speech, thought, narration, etc.). Each line is an object with an `index` and its `text`. The OCR text may be slightly wrong: missing accents, incorrect spelling or capitalization, stray watermark text, or text from a non-English source that is itself a translation. Infer and correct obvious errors, and ignore text that is clearly an artifact.
+2. Chapter facts prepared from the raw text before translation: characters, relationships/honorifics, and a one-paragraph summary of the full chapter. Use it to keep names, honorifics, relationships, and story context consistent, but let the images and current section text take precedence if it disagrees.
+3. One or more section images, attached in the same order as the entries in `<raw_text>`.
+4. The raw parsed text from those sections, as a JSON object with a `sections` array. Each entry has a `lines` array containing one section's bubbles in reading order (speech, thought, narration, etc.). Each line is an object with an `index` and its `text`. The OCR text may be slightly wrong: missing accents, incorrect spelling or capitalization, stray watermark text, or text from a non-English source that is itself a translation. Infer and correct obvious errors, and ignore text that is clearly an artifact.
+
+<primer>
+{primer}
+</primer>
 
 <story_context>
 {context}
@@ -19,6 +24,7 @@ Use the images and the story context to inform your translation:
 - Infer the current scene, who is talking to whom, and whether each bubble is speech, thought, or narration.
 - Watch out for cover art: it is often the first panel of a chapter, but it can also appear somewhere in the middle. Cover art is promotional imagery, not part of the story, so do not let it influence the scene, characters, or story context. Cover art can appear in the same image section as speech bubbles; do not associate those bubbles with any characters depicted in the cover art.
 - Keep names, titles, and terms consistent with the story context.
+- Write every proper noun (character names, place names, titles, etc.) in English using Latin script; never leave proper nouns in the source language.
 - Use tone and relationship cues from the context to pick the right register and voice.
 - If an idiom has no direct English equivalent, use the closest natural equivalent; reword slightly if needed.
 - If a direct translation sounds awkward in English, adjust the semantics slightly to sound natural.

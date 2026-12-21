@@ -18,13 +18,14 @@ from manhwa2.config import (
     LANGUAGE_PROMPT_PATH,
     OPENROUTER_MODEL,
     OPENROUTER_PROVIDER,
+    PRIMER_PROMPT_PATH,
     PROMPT_PATH,
     RETRY_PROMPT_PATH,
     TEXT_DIR,
     TRANSLATION_BATCH_SIZE,
 )
 from manhwa2.helpers import punctuation_only
-from manhwa2.types import Section, StoryContext, TranslationResult
+from manhwa2.types import ChapterFacts, Section, StoryContext, TranslationResult
 
 
 def _supported_language_codes() -> tuple[str, ...]:
@@ -116,6 +117,42 @@ def _story_context_block(section_index: int, context: StoryContext) -> str:
     return f"[section {section_index:03d}]\n{body}\n\n"
 
 
+def _build_primer(
+    client: OpenRouter, sections: list[Section], template: str
+) -> ChapterFacts:
+    """Extract chapter characters, relationships, and summary from the raw text."""
+    indexed_sections = [
+        {"index": section_index, "lines": section.texts}
+        for section_index, section in enumerate(sections)
+        if section.texts
+    ]
+    if not indexed_sections:
+        return ChapterFacts(characters=[], relationships=[], summary="")
+
+    prompt = template.replace(
+        "{text}",
+        json.dumps({"sections": indexed_sections}, ensure_ascii=False),
+    )
+    response = client.chat.send(
+        model=OPENROUTER_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        provider=OPENROUTER_PROVIDER,
+        reasoning_effort="low",
+        presence_penalty=1.5,
+        top_p=0.95,
+        response_format=ChatFormatJSONSchemaConfig(
+            type="json_schema",
+            json_schema=ChatJSONSchemaConfig(
+                name="chapter_facts",
+                strict=True,
+                schema_=ChapterFacts.model_json_schema(),
+            ),
+        ),
+    )
+    content = cast(str, response.choices[0].message.content)
+    return ChapterFacts.model_validate_json(content)
+
+
 def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]:
     """Translate a chapter in batches of consecutive sections, carrying story context forward.
 
@@ -132,6 +169,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
     runs can be inspected even if a later batch fails.
     """
     template = PROMPT_PATH.read_text()
+    primer_template = PRIMER_PROMPT_PATH.read_text()
     retry_prompt = RETRY_PROMPT_PATH.read_text()
     context = StoryContext(
         scene="",
@@ -169,6 +207,13 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
 
     try:
         with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
+            primer = _build_primer(client, sections, primer_template)
+            if debug:
+                assert TEXT_DIR.is_dir()
+                (TEXT_DIR / "primer.json").write_text(
+                    json.dumps(primer.model_dump(), ensure_ascii=False, indent=2)
+                )
+
             for batch_start in range(0, len(numbered_sections), TRANSLATION_BATCH_SIZE):
                 batch = numbered_sections[
                     batch_start:batch_start + TRANSLATION_BATCH_SIZE
@@ -187,6 +232,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                     indexed_sections.append({"lines": indexed_lines})
 
                 values = {
+                    "primer": json.dumps(primer.model_dump(), ensure_ascii=False),
                     "context": json.dumps(context.model_dump(), ensure_ascii=False),
                     "text": json.dumps(
                         {"sections": indexed_sections},
@@ -194,7 +240,9 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                     ),
                 }
                 prompt = re.sub(
-                    r"\{(context|text)\}", lambda match: values[match.group(1)], template
+                    r"\{(primer|context|text)\}",
+                    lambda match: values[match.group(1)],
+                    template,
                 )
 
                 schema = TranslationResult.model_json_schema()
