@@ -60,7 +60,7 @@ def apply_model_config(name: str, prefix: str) -> None:
 
 
 # One segmentation model detects bubbles for both sectioning and bubble crops.
-SEG_MODEL = "speech-bubble-seg-manhwa-v2.pt"
+SEG_MODEL = "speech-bubble-seg-manhwa-v3.pt"
 apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
