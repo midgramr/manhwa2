@@ -8,12 +8,12 @@ import shapely
 from PIL import Image, ImageDraw, ImageFont
 from shapely import Polygon
 
+from manhwa2 import config
 from manhwa2.config import (
     COVER_SHRINK_FACTOR,
     DEFAULT_FONT_SIZE,
     FONT_PADDING_FACTOR,
     FONT_PATH,
-    PATCH_DEBUG_DIR,
     PDF_PATH,
     TEXT_SHRINK_FACTOR,
 )
@@ -279,10 +279,10 @@ def _save_patch_debug(
     bubble_index: int,
 ) -> None:
     """Write a bubble's source crop next to its patched result for inspection."""
-    PATCH_DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    config.PATCH_DEBUG_DIR.mkdir(parents=True, exist_ok=True)
     stem = f"{section_index:03d}_{bubble_index:03d}"
-    crop.save(PATCH_DEBUG_DIR / f"crop_{stem}.png")
-    patched_crop.save(PATCH_DEBUG_DIR / f"patched_{stem}.png")
+    crop.save(config.PATCH_DEBUG_DIR / f"crop_{stem}.png")
+    patched_crop.save(config.PATCH_DEBUG_DIR / f"patched_{stem}.png")
 
 
 def patch_sections(

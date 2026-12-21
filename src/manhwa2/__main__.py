@@ -3,10 +3,10 @@ from pathlib import Path
 import typer
 from PIL import Image
 
-from manhwa2.config import DEVICE, PATCHED_DIR
+from manhwa2.config import DEVICE, PATCHED_DIR, new_debug_run
 from manhwa2.drawing import patch_sections, save_pdf
 from manhwa2.html_parser import chapter_pdf_name, extract_image_urls, is_supported
-from manhwa2.preprocessing import clear_debug_output, download_panels, parse_bubbles
+from manhwa2.preprocessing import download_panels, parse_bubbles
 from manhwa2.translation import translate_chapter
 
 app = typer.Typer()
@@ -56,7 +56,7 @@ def main(
     images = [Image.open(stream).convert("RGB") for stream in download_panels(urls)]
 
     if debug or bubble_inference_only:
-        clear_debug_output()
+        new_debug_run()
 
     if bubble_inference_only:
         if verbose:

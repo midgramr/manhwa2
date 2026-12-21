@@ -1,6 +1,5 @@
 """Turning downloaded panels into sections, bubble crops and parsed text."""
 
-import shutil
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -47,17 +46,6 @@ def _crop_span(
         span.paste(piece, (0, y))
         y += piece.size[1]
     return span
-
-
-def clear_debug_output() -> None:
-    """Delete artifacts from a previous debug run so each run starts from a clean dir."""
-    for directory in (
-        config.DETECTIONS_DIR,
-        config.TEXT_DIR,
-        config.SECTIONS_DIR,
-        config.PATCH_DEBUG_DIR,
-    ):
-        shutil.rmtree(directory, ignore_errors=True)
 
 
 def _save_inference_image(result, path: Path) -> None:

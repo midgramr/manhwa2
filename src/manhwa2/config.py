@@ -1,6 +1,8 @@
 """Paths, model choices and inference hyperparameters shared across the pipeline."""
 
 import json
+import uuid
+from datetime import datetime
 from pathlib import Path
 
 import torch
@@ -25,6 +27,18 @@ TRAINING_DIR = ROOT / "training"
 TRAINING_RAW_DIR = TRAINING_DIR / "raw"
 PATCHED_DIR = ROOT / "patched"
 PDF_PATH = PATCHED_DIR / "chapter.pdf"
+
+
+
+def new_debug_run() -> str:
+    """Point the debug output dirs at a fresh, uniquely named run subdirectory."""
+    global DETECTIONS_DIR, TEXT_DIR, SECTIONS_DIR, PATCH_DEBUG_DIR
+    run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+    DETECTIONS_DIR = DEBUG_DIR / "detections" / run_id
+    TEXT_DIR = DEBUG_DIR / "text" / run_id
+    SECTIONS_DIR = DEBUG_DIR / "sections" / run_id
+    PATCH_DEBUG_DIR = DEBUG_DIR / "patched" / run_id
+    return run_id
 
 
 def apply_model_config(name: str, prefix: str) -> None:

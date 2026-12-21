@@ -14,6 +14,7 @@ from openrouter import OpenRouter
 from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConfig
 from PIL import Image
 
+from manhwa2 import config
 from manhwa2.config import (
     LANGUAGE_PROMPT_PATH,
     OPENROUTER_MODEL,
@@ -21,7 +22,6 @@ from manhwa2.config import (
     PROMPT_PATH,
     RETRY_PROMPT_PATH,
     SUMMARY_PROMPT_PATH,
-    TEXT_DIR,
     TRANSLATION_BATCH_SIZE,
     VERIFY_PROMPT_PATH,
 )
@@ -193,9 +193,9 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
 
     translation_file = context_file = None
     if debug:
-        TEXT_DIR.mkdir(parents=True, exist_ok=True)
-        translation_file = (TEXT_DIR / "translation.txt").open("w")
-        context_file = (TEXT_DIR / "story_context.txt").open("w")
+        config.TEXT_DIR.mkdir(parents=True, exist_ok=True)
+        translation_file = (config.TEXT_DIR / "translation.txt").open("w")
+        context_file = (config.TEXT_DIR / "story_context.txt").open("w")
 
     for section in sections:
         original_texts = section.texts
@@ -349,8 +349,8 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
 
             summary = _summarize_context(client, context_blocks, summary_template)
             if debug:
-                assert TEXT_DIR.is_dir()
-                (TEXT_DIR / "summary.json").write_text(
+                assert config.TEXT_DIR.is_dir()
+                (config.TEXT_DIR / "summary.json").write_text(
                     json.dumps(summary.model_dump(), ensure_ascii=False, indent=2)
                 )
 
@@ -455,7 +455,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                 offset += len(batch_sources)
 
             if debug:
-                verified_file = TEXT_DIR / "translation_verified.txt"
+                verified_file = config.TEXT_DIR / "translation_verified.txt"
                 with verified_file.open("w") as handle:
                     pointer = 0
                     for _, section in numbered_sections:
