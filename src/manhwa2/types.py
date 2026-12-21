@@ -72,7 +72,7 @@ class Relationship(BaseModel):
 
 
 class ChapterFacts(BaseModel):
-    """Pre-translation facts distilled from the raw chapter text."""
+    """Condensed chapter facts derived from translation context blocks."""
 
     # extra="forbid" emits additionalProperties: false; strict enforces types locally
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -115,3 +115,14 @@ class TranslationResult(BaseModel):
         description="Updated compact story state for the next section"
     )
 
+
+
+class CorrectionResult(BaseModel):
+    """Structured VLM reply: one corrected translation per input line."""
+
+    # extra="forbid" emits additionalProperties: false; strict enforces types locally
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    lines: list[TranslatedLine] = Field(
+        description="One translated line per input line, in the same order"
+    )

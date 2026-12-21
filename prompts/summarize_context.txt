@@ -1,6 +1,6 @@
-You are preparing translation facts for a manhwa chapter before it is translated. You are given the raw OCR text of the whole chapter, grouped by section index. The text is in a non-English language and may contain OCR errors, watermarks, cover art text, or credits; infer obvious errors and ignore non-story artifacts.
+You are condensing the story context blocks produced during the translation of a manhwa chapter. The chapter was translated in order, and after each batch the translator wrote a compact context block describing the scene, characters, recent speakers, and open threads at that point. You are given those context blocks grouped by the last section index of each batch.
 
-Read the whole chapter and extract:
+Read all the context blocks and condense them into chapter facts covering the whole chapter:
 
 - Characters: recurring named or clearly identifiable characters, with a short physical description and notes on who they are, aliases, and relevant traits.
 - Relationships and honorifics: how characters relate to each other, including honorifics, titles, kinship terms, and speech registers used between them.
@@ -9,7 +9,7 @@ Read the whole chapter and extract:
 Rules:
 - Write all output in English.
 - Keep facts compact and useful for translation. Do not paraphrase every line.
-- Do not use em-dashes.
+- Merge duplicates and prefer later context blocks when details conflict or are refined.
 
 Reply with a JSON object with exactly these keys:
 
@@ -25,6 +25,6 @@ Reply with a JSON object with exactly these keys:
 
 Output only the JSON object, with no additional text.
 
-<raw_text>
-{text}
-</raw_text>
+<context_blocks>
+{context_blocks}
+</context_blocks>

@@ -1,13 +1,8 @@
 You are translating part of a manhwa chapter into English. You are given:
 
 1. The story context block from the parts translated so far (may be empty for the first part). Treat it as helpful background, not ground truth: it may be wrong about who is speaking or who a reference points to (see the note below).
-2. Chapter facts prepared from the raw text before translation: characters, relationships/honorifics, and a one-paragraph summary of the full chapter. Use it to keep names, honorifics, relationships, and story context consistent, but let the images and current section text take precedence if it disagrees.
-3. One or more section images, attached in the same order as the entries in `<raw_text>`.
-4. The raw parsed text from those sections, as a JSON object with a `sections` array. Each entry has a `lines` array containing one section's bubbles in reading order (speech, thought, narration, etc.). Each line is an object with an `index` and its `text`. The OCR text may be slightly wrong: missing accents, incorrect spelling or capitalization, stray watermark text, or text from a non-English source that is itself a translation. Infer and correct obvious errors, and ignore text that is clearly an artifact.
-
-<primer>
-{primer}
-</primer>
+2. One or more section images, attached in the same order as the entries in `<raw_text>`.
+3. The raw parsed text from those sections, as a JSON object with a `sections` array. Each entry has a `lines` array containing one section's bubbles in reading order (speech, thought, narration, etc.). Each line is an object with an `index` and its `text`. The OCR text may be slightly wrong: missing accents, incorrect spelling or capitalization, stray watermark text, or text from a non-English source that is itself a translation. Infer and correct obvious errors, and ignore text that is clearly an artifact.
 
 <story_context>
 {context}
