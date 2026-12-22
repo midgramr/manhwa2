@@ -40,7 +40,10 @@ class TranslatedLine(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     index: int = Field(description="The index of the input line this translates")
-    translation: str = Field(description="The translated text for this bubble")
+    translation: str = Field(
+        min_length=1,
+        description="The non-empty translated text for this bubble",
+    )
 
 
 class Character(BaseModel):
