@@ -67,7 +67,7 @@ def _request_language(client: OpenRouter, image: Image.Image) -> str:
         }],
         presence_penalty=1.5,
         provider=OPENROUTER_PROVIDER,
-        reasoning_effort="low",
+        reasoning_effort="medium",
         temperature=0.0,
         response_format=ChatFormatJSONSchemaConfig(
             type="json_schema",
@@ -273,7 +273,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                             ],
                         }],
                         provider=OPENROUTER_PROVIDER,
-                        reasoning_effort="low",
+                        reasoning_effort="medium",
                         presence_penalty=1.5,
                         # temperature=0.3,
                         top_p=0.95,
