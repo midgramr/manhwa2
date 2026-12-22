@@ -117,7 +117,7 @@ def _best_layout(image, spans, points, words, font) -> list | None:
     best, best_cost = None, float("inf")
     for y in range(len(spans)):
         lines = _place_lines(image, spans, words, font, y)
-        if lines is None:
+        if not lines:
             continue
 
         mid = (y + lines[-1][0] + line_h) / 2.0
