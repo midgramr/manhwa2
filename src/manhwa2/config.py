@@ -72,17 +72,6 @@ else:
 
 TRANSLATION_MODEL = "meta/muse-spark-1.3"
 LANGUAGE_DETECTION_MODEL = "meta/muse-ember-1.1"
-OPENROUTER_PROVIDER = {
-    "require_parameters": True,
-    # "data_collection": "deny",
-    # "zdr": True,
-    # "only": [
-    #     "particle-ai/us",
-    #     "morph/fp8",
-    #     "coreweave/fp8",
-    #     "parasail/fp8",
-    # ],
-}
 
 DEFAULT_FONT_SIZE = 24
 # Text is first tried at DEFAULT_FONT_SIZE * FONT_PADDING_FACTOR to leave the
