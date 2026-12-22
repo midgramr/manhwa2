@@ -7,12 +7,12 @@ from bs4 import BeautifulSoup
 DOMAINS = ("toptoon.com",)
 
 
-def pdf_name(url: str) -> str:
-    """The output PDF name for a chapter URL, e.g. The_era_of_the_jobless_1.pdf."""
+def html_name(url: str) -> str:
+    """The output HTML name for a chapter URL, e.g. The_era_of_the_jobless_1.html."""
     parts = [part for part in urlparse(url).path.split("/") if part]
     # /comic/ep_view/<title>/<chapter>/<slug>
     title, chapter = parts[-3], parts[-2]
-    return f"{title}_{chapter}.pdf"
+    return f"{title}_{chapter}.html"
 
 
 def image_urls(html: str) -> list[str]:

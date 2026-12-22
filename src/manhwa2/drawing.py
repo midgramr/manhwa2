@@ -1,6 +1,9 @@
 """Fitting translated text into bubble masks and rendering the patched pages."""
 
+import base64
 import statistics
+import textwrap
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +17,7 @@ from manhwa2.config import (
     DEFAULT_FONT_SIZE,
     FONT_PADDING_FACTOR,
     FONT_PATH,
-    PDF_PATH,
+    HTML_PATH,
     TEXT_SHRINK_FACTOR,
 )
 from manhwa2.helpers import punctuation_only
@@ -293,7 +296,7 @@ def patch_sections(
 
     Returns one patched image per section; the caller decides where to save.
     In debug mode each bubble crop and its patched version are also written to
-    debug/patched, so the fit can be checked without opening the whole PDF.
+    debug/patched, so the fit can be checked without opening the whole HTML page.
     """
     font_size = search_default_font_size(sections, translations)
     pointer = 0
@@ -329,15 +332,36 @@ def patch_sections(
     return patched_sections
 
 
-def save_pdf(sections: list[Image.Image], path: Path = PDF_PATH) -> None:
-    """Write every patched section into a single PDF, one page per section, in order."""
+def save_html(sections: list[Image.Image], path: Path = HTML_PATH) -> None:
+    """Write every patched section into a single HTML page, top to bottom, in order."""
     if not sections:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    sections[0].save(
-        path,
-        format="PDF",
-        save_all=True,
-        append_images=sections[1:],
-        resolution=150.0,
+
+    images = []
+    for section in sections:
+        buffer = BytesIO()
+        section.save(buffer, format="PNG")
+        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+        images.append(f'<img src="data:image/png;base64,{encoded}" alt="">')
+
+    document = textwrap.dedent(
+        f"""\
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{path.stem}</title>
+        <style>
+          body {{ margin: 0; background: #111; }}
+          img {{ display: block; width: 100%; max-width: 900px; margin: 0 auto; }}
+        </style>
+        </head>
+        <body>
+        {"".join(images)}
+        </body>
+        </html>
+        """
     )
+    path.write_text(document, encoding="utf-8")

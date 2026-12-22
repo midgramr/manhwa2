@@ -54,7 +54,7 @@ def _request_language(client: OpenRouter, image: Image.Image) -> str:
             ],
         }],
         provider={"require_parameters": True},
-        reasoning_effort="none",
+        reasoning_effort="low",
         response_format=ChatFormatJSONSchemaConfig(
             type="json_schema",
             json_schema=ChatJSONSchemaConfig(

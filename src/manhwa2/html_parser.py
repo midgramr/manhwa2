@@ -10,12 +10,12 @@ def is_supported(url: str) -> bool:
     return host_for(url) is not None
 
 
-def chapter_pdf_name(url: str) -> str:
-    """The output PDF name for a chapter URL, e.g. The_era_of_the_jobless_1.pdf."""
+def chapter_html_name(url: str) -> str:
+    """The output HTML name for a chapter URL, e.g. The_era_of_the_jobless_1.html."""
     host = host_for(url)
     if host is None:
         raise ValueError(f"Unsupported domain: {url}")
-    return host.pdf_name(normalize_url(url))
+    return host.html_name(normalize_url(url))
 
 
 def extract_image_urls(url: str) -> list[str]:

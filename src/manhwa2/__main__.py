@@ -1,11 +1,12 @@
+import webbrowser
 from pathlib import Path
 
 import typer
 from PIL import Image
 
 from manhwa2.config import DEVICE, PATCHED_DIR, new_debug_run
-from manhwa2.drawing import patch_sections, save_pdf
-from manhwa2.html_parser import chapter_pdf_name, extract_image_urls, is_supported
+from manhwa2.drawing import patch_sections, save_html
+from manhwa2.html_parser import chapter_html_name, extract_image_urls, is_supported
 from manhwa2.preprocessing import download_panels, parse_bubbles
 from manhwa2.translation import translate_chapter
 
@@ -19,7 +20,7 @@ def main(
         False,
         "--debug",
         is_flag=True,
-        help="Save the bubble inferences, sections and source/translation pairs to debug/ as well as the patched PDF.",
+        help="Save the bubble inferences, sections and source/translation pairs to debug/ as well as the patched HTML page.",
     ),
     verbose: bool = typer.Option(
         False,
@@ -37,10 +38,10 @@ def main(
         PATCHED_DIR,
         "--output",
         "-o",
-        help="Directory to write the translated PDF to.",
+        help="Directory to write the translated HTML page to.",
     ),
 ) -> None:
-    """Translate the chapter at URL and save the translated PDF to the output directory."""
+    """Translate the chapter at URL and save the translated HTML page to the output directory."""
     if verbose:
         print("Inference device:", DEVICE)
 
@@ -76,7 +77,9 @@ def main(
         print("Patching sections...")
     sections = patch_sections(parsed.sections, translations, debug=debug)
 
-    save_pdf(sections, output / chapter_pdf_name(url))
+    html_path = output / chapter_html_name(url)
+    save_html(sections, html_path)
+    webbrowser.open(html_path.resolve().as_uri())
 
 
 if __name__ == "__main__":

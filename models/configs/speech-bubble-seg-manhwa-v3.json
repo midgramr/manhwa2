@@ -1,9 +1,0 @@
-{
-  "model": "speech-bubble-seg-manhwa-v3.pt",
-  "task": "segment",
-  "bubble_class": 0,
-  "imgsz": 640,
-  "conf": 0.75,
-  "iou": 0.7,
-  "note": "0=speech bubble; YOLOv8m-seg fine-tuned from manhwa-v1 on training/dataset2 (Tricky Manhwa Bubbles, 352 train / 101 val); 38 epochs early stop, best @28; val box/mask mAP50 0.989, mAP50-95 0.961/0.950"
-}

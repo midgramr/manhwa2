@@ -23,7 +23,7 @@ PATCH_DEBUG_DIR = DEBUG_DIR / "patched"
 TRAINING_DIR = ROOT / "training"
 TRAINING_RAW_DIR = TRAINING_DIR / "raw"
 PATCHED_DIR = ROOT / "patched"
-PDF_PATH = PATCHED_DIR / "chapter.pdf"
+HTML_PATH = PATCHED_DIR / "chapter.html"
 
 
 def new_debug_run() -> str:
@@ -80,5 +80,5 @@ FONT_PADDING_FACTOR = 1
 # Bubble polygons are shrunk towards their centroid: the cover polygon whites
 # out the original text, the smaller text polygon is what translated text is
 # fitted and drawn inside.
-COVER_SHRINK_FACTOR = 0.95
+COVER_SHRINK_FACTOR = 0.92
 TEXT_SHRINK_FACTOR = 0.8

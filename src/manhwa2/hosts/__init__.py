@@ -9,16 +9,16 @@ from urllib.parse import urlparse
 
 @dataclass(frozen=True)
 class Host:
-    """A supported domain's PDF naming and image-extraction logic."""
+    """A supported domain's HTML naming and image-extraction logic."""
 
-    pdf_name: Callable[[str], str]
+    html_name: Callable[[str], str]
     image_urls: Callable[[str], list[str]]
 
 
 def _discover() -> dict[str, Host]:
     """Build the registry from every public module in this package.
 
-    Each module exposes DOMAINS plus pdf_name/image_urls, so dropping a new
+    Each module exposes DOMAINS plus html_name/image_urls, so dropping a new
     file in this directory is all it takes to support a site.
     """
     hosts: dict[str, Host] = {}
@@ -26,7 +26,7 @@ def _discover() -> dict[str, Host]:
         if module_info.name.startswith("_"):
             continue
         module = importlib.import_module(f"{__name__}.{module_info.name}")
-        host = Host(pdf_name=module.pdf_name, image_urls=module.image_urls)
+        host = Host(html_name=module.html_name, image_urls=module.image_urls)
         for domain in module.DOMAINS:
             hosts[domain] = host
     return hosts
