@@ -55,7 +55,7 @@ def apply_model_config(name: str, prefix: str) -> None:
 # Which config drives each stage: BOX detects bubbles on arbitrarily tall panels
 # and drives sectioning; SEG segments the bubbles inside each section.
 BOX_MODEL = "comic-speech-bubble-detector.pt"
-SEG_MODEL = "speech-bubble-seg-manhwa-v1.pt"
+SEG_MODEL = "speech-bubble-seg-manhwa-v2.pt"
 apply_model_config(BOX_MODEL, "BOX")
 apply_model_config(SEG_MODEL, "SEG")
 
@@ -74,7 +74,8 @@ elif torch.backends.mps.is_available():
 else:
     DEVICE = "cpu"
 
-OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+TRANSLATION_MODEL = "meta/muse-spark-1.3"
+LANGUAGE_DETECTION_MODEL = "meta/muse-ember-1.1"
 
 DEFAULT_FONT_SIZE = 24
 # Text is first tried at DEFAULT_FONT_SIZE * FONT_PADDING_FACTOR to leave the

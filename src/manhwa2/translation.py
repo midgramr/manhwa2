@@ -14,7 +14,12 @@ from openrouter.components import ChatFormatJSONSchemaConfig, ChatJSONSchemaConf
 from PIL import Image
 
 from manhwa2 import config
-from manhwa2.config import LANGUAGE_PROMPT_PATH, OPENROUTER_MODEL, PROMPT_PATH
+from manhwa2.config import (
+    LANGUAGE_DETECTION_MODEL,
+    LANGUAGE_PROMPT_PATH,
+    TRANSLATION_MODEL,
+    PROMPT_PATH,
+)
 from manhwa2.types import TranslationResult
 
 
@@ -40,7 +45,7 @@ def _image_data_url(image: Image.Image) -> str:
 def _request_language(client: OpenRouter, image: Image.Image) -> str:
     """Ask the model for the language of a single bubble crop."""
     response = client.chat.send(
-        model=OPENROUTER_MODEL,
+        model=LANGUAGE_DETECTION_MODEL,
         messages=[{
             "role": "user",
             "content": [
@@ -48,10 +53,8 @@ def _request_language(client: OpenRouter, image: Image.Image) -> str:
                 {"type": "image_url", "image_url": {"url": _image_data_url(image)}},
             ],
         }],
-        presence_penalty=1.5,
         provider={"require_parameters": True},
-        reasoning_effort="medium",
-        temperature=0.0,
+        reasoning_effort="none",
         response_format=ChatFormatJSONSchemaConfig(
             type="json_schema",
             json_schema=ChatJSONSchemaConfig(
@@ -135,13 +138,10 @@ def translate_chapter(texts: list[str], debug: bool = False) -> list[str]:
                     "English translation, including short or unaccented OCR variants."
                 )
             response = client.chat.send(
-                model=OPENROUTER_MODEL,
+                model=TRANSLATION_MODEL,
                 messages=[{"role": "user", "content": attempt_prompt}],
                 provider={"require_parameters": True},
                 reasoning_effort="medium",
-                presence_penalty=1.5,
-                temperature=0.3,
-                top_p=0.95,
                 response_format=ChatFormatJSONSchemaConfig(
                     type="json_schema",
                     json_schema=ChatJSONSchemaConfig(
