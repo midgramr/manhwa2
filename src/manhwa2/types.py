@@ -38,7 +38,10 @@ class TranslatedLine(BaseModel):
     # extra="forbid" emits additionalProperties: false; strict enforces types locally
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    translation: str = Field(description="The translated text for this bubble")
+    translation: str = Field(
+        min_length=1,
+        description="The non-empty translated text for this bubble",
+    )
 
 
 class TranslationResult(BaseModel):

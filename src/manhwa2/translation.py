@@ -124,27 +124,51 @@ def translate_chapter(texts: list[str], debug: bool = False) -> list[str]:
     lines["maxItems"] = len(texts)
 
     with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
-        response = client.chat.send(
-            model=OPENROUTER_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            provider={"require_parameters": True},
-            reasoning_effort="medium",
-            presence_penalty=1.5,
-            temperature=0.3,
-            top_p=0.95,
-            response_format=ChatFormatJSONSchemaConfig(
-                type="json_schema",
-                json_schema=ChatJSONSchemaConfig(
-                    name="chapter_translation",
-                    strict=True,
-                    schema_=schema,
+        for attempt in range(2):
+            attempt_prompt = prompt
+            if attempt:
+                attempt_prompt += (
+                    "\n\nYour previous reply had an empty translation or did not "
+                    "contain exactly one entry per input line. Return exactly "
+                    f"{len(texts)} entries in the same order, each with a non-empty "
+                    "English translation, including short or unaccented OCR variants."
+                )
+            response = client.chat.send(
+                model=OPENROUTER_MODEL,
+                messages=[{"role": "user", "content": attempt_prompt}],
+                provider={"require_parameters": True},
+                reasoning_effort="medium",
+                presence_penalty=1.5,
+                temperature=0.3,
+                top_p=0.95,
+                response_format=ChatFormatJSONSchemaConfig(
+                    type="json_schema",
+                    json_schema=ChatJSONSchemaConfig(
+                        name="chapter_translation",
+                        strict=True,
+                        schema_=schema,
+                    ),
                 ),
-            ),
-        )
-    content = cast(str, response.choices[0].message.content)
-    result = TranslationResult.model_validate_json(content)
-
-    translation = [line.translation for line in result.lines]
+            )
+            content = cast(str, response.choices[0].message.content)
+            result = TranslationResult.model_validate_json(content)
+            translation = [line.translation for line in result.lines]
+            invalid = [
+                index
+                for index, line in enumerate(translation)
+                if not line.strip()
+            ]
+            if len(translation) == len(texts) and not invalid:
+                break
+            if attempt == 1:
+                if len(translation) != len(texts):
+                    raise ValueError(
+                        f"Expected {len(texts)} translations, got {len(translation)}"
+                    )
+                raise ValueError(
+                    f"Empty translation for input lines {invalid}: "
+                    f"{[texts[index] for index in invalid]!r}"
+                )
 
     if debug:
         _write_translation_pairs(texts, translation)

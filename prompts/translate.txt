@@ -12,6 +12,7 @@ Things to be aware of:
 - The text may have idioms that do not have a direct English equivalent
 - Thought, speech, and narration bubbles may be interleaved without any clear delineation
 - The chapter may have multiple scenes involving different characters or story context without clear delineation; infer who is talking and use that to inform your translation
+- Every input line must receive a non-empty English translation. This includes short, unaccented, all-caps, or otherwise rough OCR variants (e.g. an isolated word at the very end of the chapter) — translate them rather than treating them as watermarks or returning an empty string.
 - **Do not use em-dashes**; use a hyphen where you would otherwise use an em-dash
 - When reasoning, think briefly; avoid extensive double-checking
 
