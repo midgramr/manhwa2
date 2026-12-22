@@ -70,7 +70,7 @@ def main(
 
     if verbose:
         print("Translating chapter...")
-    translations = translate_chapter(parsed.sections, debug=debug)
+    translations = translate_chapter(parsed.texts, debug=debug)
 
     if verbose:
         print("Patching sections...")

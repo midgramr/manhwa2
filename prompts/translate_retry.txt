@@ -1,1 +1,0 @@
-Your previous reply had empty or punctuation-only translations, or its line indices did not match the input. Return exactly one entry per input line with the matching `index` and a non-empty translation. Do not merge, split, drop, reorder, or duplicate lines, and ignore extra bubbles visible in the images that are not in <raw_text>.

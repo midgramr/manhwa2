@@ -268,14 +268,13 @@ def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult
 
     language = detect_language([crop for _, crop, _, _ in candidates[:5]])
 
-    selected = [Section(image=section, bubbles=[], texts=[]) for section in sections]
+    selected = [Section(image=section, bubbles=[]) for section in sections]
     ocr_lines: list[str] = []
     for section_index, crop, points, item in candidates:
         verdict = parse_text(crop, language, points)
         if verdict.is_bubble:
             texts.append(verdict.parsed_text)
             selected[section_index].bubbles.append(item)
-            selected[section_index].texts.append(verdict.parsed_text)
             ocr_lines.append(f"[{section_index:03d}] {verdict.parsed_text}")
 
     if debug:

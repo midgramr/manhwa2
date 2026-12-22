@@ -12,10 +12,7 @@ MODELS_DIR = ROOT / "models"
 MODELS_BIN_DIR = MODELS_DIR / "bin"
 CONFIG_DIR = MODELS_DIR / "configs"
 FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
-SUMMARY_PROMPT_PATH = ROOT / "prompts" / "summarize_context.txt"
-PROMPT_PATH = ROOT / "prompts" / "translate_context.txt"
-RETRY_PROMPT_PATH = ROOT / "prompts" / "translate_retry.txt"
-VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
+PROMPT_PATH = ROOT / "prompts" / "translate.txt"
 LANGUAGE_PROMPT_PATH = ROOT / "prompts" / "language.txt"
 DEBUG_DIR = ROOT / "debug"
 DETECTIONS_DIR = DEBUG_DIR / "detections"
@@ -27,7 +24,6 @@ TRAINING_DIR = ROOT / "training"
 TRAINING_RAW_DIR = TRAINING_DIR / "raw"
 PATCHED_DIR = ROOT / "patched"
 PDF_PATH = PATCHED_DIR / "chapter.pdf"
-
 
 
 def new_debug_run() -> str:
@@ -65,7 +61,6 @@ apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
 MASK_BATCH = 16
-TRANSLATION_BATCH_SIZE = 3
 
 # best available accelerator
 if torch.cuda.is_available():
@@ -77,19 +72,16 @@ else:
 
 TRANSLATION_MODEL = "meta/muse-spark-1.3"
 LANGUAGE_DETECTION_MODEL = "meta/muse-ember-1.1"
-# Routing prefs shared by every OpenRouter call: only providers that support
-# all request parameters, do not collect prompts, and retain no data (ZDR).
-# Pinned to specific standard endpoints (no fast/priority tiers).
 OPENROUTER_PROVIDER = {
     "require_parameters": True,
-    "data_collection": "deny",
-    "zdr": True,
-    "only": [
-        "particle-ai/us",
-        "morph/fp8",
-        "coreweave/fp8",
-        "parasail/fp8",
-    ],
+    # "data_collection": "deny",
+    # "zdr": True,
+    # "only": [
+    #     "particle-ai/us",
+    #     "morph/fp8",
+    #     "coreweave/fp8",
+    #     "parasail/fp8",
+    # ],
 }
 
 DEFAULT_FONT_SIZE = 24

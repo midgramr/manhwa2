@@ -3,7 +3,6 @@
 import base64
 import json
 import os
-import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -18,22 +17,10 @@ from manhwa2 import config
 from manhwa2.config import (
     LANGUAGE_DETECTION_MODEL,
     LANGUAGE_PROMPT_PATH,
-    OPENROUTER_PROVIDER,
-    PROMPT_PATH,
-    RETRY_PROMPT_PATH,
-    SUMMARY_PROMPT_PATH,
-    TRANSLATION_BATCH_SIZE,
     TRANSLATION_MODEL,
-    VERIFY_PROMPT_PATH,
+    PROMPT_PATH,
 )
-from manhwa2.helpers import punctuation_only
-from manhwa2.types import (
-    ChapterFacts,
-    CorrectionResult,
-    Section,
-    StoryContext,
-    TranslationResult,
-)
+from manhwa2.types import TranslationResult
 
 
 def _supported_language_codes() -> tuple[str, ...]:
@@ -112,359 +99,79 @@ def detect_language(crops: list[Image.Image]) -> str:
     return language
 
 
-def _translation_pair_block(index: int, text: str, translation: str) -> str:
-    """Format one source/translation pair for eyeballing in debug runs."""
-    return f"[{index:03d}]\n  src: {text}\n  dst: {translation}\n\n"
-
-
-def _story_context_block(section_index: int, context: StoryContext) -> str:
-    """Format one section's updated story context for eyeballing in debug runs."""
-    body = json.dumps(context.model_dump(), ensure_ascii=False, indent=2)
-    return f"[section {section_index:03d}]\n{body}\n\n"
-
-
-def _summarize_context(
-    client: OpenRouter,
-    context_blocks: list[tuple[int, StoryContext]],
-    template: str,
-) -> ChapterFacts:
-    """Condense the forward pass's context blocks into chapter facts."""
-    if not context_blocks:
-        return ChapterFacts(characters=[], relationships=[], summary="")
-
+def _write_translation_pairs(texts: list[str], translations: list[str]) -> None:
+    """Write each source text next to its translation for eyeballing in debug runs."""
+    config.TEXT_DIR.mkdir(parents=True, exist_ok=True)
     blocks = [
-        {"section": section_index, "story_context": context.model_dump()}
-        for section_index, context in context_blocks
+        f"[{index:03d}]\n  src: {text}\n  dst: {translation}"
+        for index, (text, translation) in enumerate(zip(texts, translations))
     ]
-    prompt = template.replace(
-        "{context_blocks}",
-        json.dumps({"blocks": blocks}, ensure_ascii=False),
-    )
-    response = client.chat.send(
-        model=TRANSLATION_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        provider=OPENROUTER_PROVIDER,
-        reasoning_effort="low",
-        presence_penalty=1.5,
-        top_p=0.95,
-        response_format=ChatFormatJSONSchemaConfig(
-            type="json_schema",
-            json_schema=ChatJSONSchemaConfig(
-                name="chapter_facts",
-                strict=True,
-                schema_=ChapterFacts.model_json_schema(),
-            ),
-        ),
-    )
-    content = cast(str, response.choices[0].message.content)
-    return ChapterFacts.model_validate_json(content)
+    (config.TEXT_DIR / "translation.txt").write_text("\n\n".join(blocks) + "\n")
 
 
-def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]:
-    """Translate a chapter in batches of consecutive sections, carrying story context forward.
+def translate_chapter(texts: list[str], debug: bool = False) -> list[str]:
+    """Translate a whole chapter in one request, one bubble per line.
 
-    Punctuation-only source lines are removed with their bubbles before any
-    request is built, so they are never sent to the model and stay untouched
-    when patching. Each request sends up to TRANSLATION_BATCH_SIZE section
-    images, their parsed text lines and the story context from the previous
-    batch. The response holds the batch's translations and an updated context
-    block for the next request. Sections with no remaining text are skipped so
-    the context is not disturbed by empty pages.
+    The chapter is sent as a JSON object with a single `lines` array; the
+    response schema fixes minItems/maxItems to the input length so the model
+    returns exactly the same number of lines, in the same order.
 
-    In debug mode each completed batch is appended immediately to
-    debug/text/translation.txt and debug/text/story_context.txt, so partial
-    runs can be inspected even if a later batch fails.
+    In debug mode the source/translation pairs are also written to
+    data/debug/translation.txt, so a run can be inspected without patching.
     """
     template = PROMPT_PATH.read_text()
-    summary_template = SUMMARY_PROMPT_PATH.read_text()
-    verify_prompt = VERIFY_PROMPT_PATH.read_text()
-    retry_prompt = RETRY_PROMPT_PATH.read_text()
-    context = StoryContext(
-        scene="",
-        characters=[],
-        recent_speakers=[],
-        open_threads=[],
-    )
+    prompt = template.format(text=json.dumps({"lines": texts}, ensure_ascii=False))
 
-    translations: list[str] = []
-    context_blocks: list[tuple[int, StoryContext]] = []
-    next_line = 0
+    schema = TranslationResult.model_json_schema()
+    lines = schema["properties"]["lines"]
+    lines["minItems"] = len(texts)
+    lines["maxItems"] = len(texts)
 
-    translation_file = context_file = None
-    if debug:
-        config.TEXT_DIR.mkdir(parents=True, exist_ok=True)
-        translation_file = (config.TEXT_DIR / "translation.txt").open("w")
-        context_file = (config.TEXT_DIR / "story_context.txt").open("w")
-
-    for section in sections:
-        original_texts = section.texts
-        keep = [
-            index
-            for index, text in enumerate(original_texts)
-            if not punctuation_only(text) and not text.strip().isdigit()
-        ]
-        if len(keep) != len(original_texts):
-            section.texts = [original_texts[index] for index in keep]
-            if len(section.bubbles) == len(original_texts):
-                section.bubbles = [section.bubbles[index] for index in keep]
-
-    numbered_sections = [
-        (section_index, section)
-        for section_index, section in enumerate(sections)
-        if section.texts
-    ]
-
-    try:
-        with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
-            for batch_start in range(0, len(numbered_sections), TRANSLATION_BATCH_SIZE):
-                batch = numbered_sections[
-                    batch_start:batch_start + TRANSLATION_BATCH_SIZE
-                ]
-                all_sources = [
-                    text for _, section in batch for text in section.texts
-                ]
-
-                indexed_sections = []
-                line_index = 0
-                for _, section in batch:
-                    indexed_lines = []
-                    for text in section.texts:
-                        indexed_lines.append({"index": line_index, "text": text})
-                        line_index += 1
-                    indexed_sections.append({"lines": indexed_lines})
-
-                values = {
-                    "context": json.dumps(context.model_dump(), ensure_ascii=False),
-                    "text": json.dumps(
-                        {"sections": indexed_sections},
-                        ensure_ascii=False,
+    with OpenRouter(api_key=os.environ["OPENROUTER_API_KEY"]) as client:
+        for attempt in range(2):
+            attempt_prompt = prompt
+            if attempt:
+                attempt_prompt += (
+                    "\n\nYour previous reply had an empty translation or did not "
+                    "contain exactly one entry per input line. Return exactly "
+                    f"{len(texts)} entries in the same order, each with a non-empty "
+                    "English translation, including short or unaccented OCR variants."
+                )
+            response = client.chat.send(
+                model=TRANSLATION_MODEL,
+                messages=[{"role": "user", "content": attempt_prompt}],
+                provider={"require_parameters": True},
+                reasoning_effort="medium",
+                response_format=ChatFormatJSONSchemaConfig(
+                    type="json_schema",
+                    json_schema=ChatJSONSchemaConfig(
+                        name="chapter_translation",
+                        strict=True,
+                        schema_=schema,
                     ),
-                }
-                prompt = re.sub(
-                    r"\{(context|text)\}",
-                    lambda match: values[match.group(1)],
-                    template,
+                ),
+            )
+            content = cast(str, response.choices[0].message.content)
+            result = TranslationResult.model_validate_json(content)
+            translation = [line.translation for line in result.lines]
+            invalid = [
+                index
+                for index, line in enumerate(translation)
+                if not line.strip()
+            ]
+            if len(translation) == len(texts) and not invalid:
+                break
+            if attempt == 1:
+                if len(translation) != len(texts):
+                    raise ValueError(
+                        f"Expected {len(texts)} translations, got {len(translation)}"
+                    )
+                raise ValueError(
+                    f"Empty translation for input lines {invalid}: "
+                    f"{[texts[index] for index in invalid]!r}"
                 )
 
-                schema = TranslationResult.model_json_schema()
-                lines = schema["properties"]["lines"]
-                lines["minItems"] = len(all_sources)
-                lines["maxItems"] = len(all_sources)
+    if debug:
+        _write_translation_pairs(texts, translation)
 
-                for attempt in range(2):
-                    attempt_prompt = prompt
-                    if attempt:
-                        attempt_prompt += "\n\n" + retry_prompt
-                    image_parts = [
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": _image_data_url(section.image)},
-                        }
-                        for _, section in batch
-                    ]
-                    response = client.chat.send(
-                        model=TRANSLATION_MODEL,
-                        messages=[{
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": attempt_prompt},
-                                *image_parts,
-                            ],
-                        }],
-                        provider={"require_parameters": True},
-                        reasoning_effort="medium",
-                        response_format=ChatFormatJSONSchemaConfig(
-                            type="json_schema",
-                            json_schema=ChatJSONSchemaConfig(
-                                name="section_translation",
-                                strict=True,
-                                schema_=schema,
-                            ),
-                        ),
-                    )
-                    content = cast(str, response.choices[0].message.content)
-                    result = TranslationResult.model_validate_json(content)
-                    expected_indices = list(range(len(all_sources)))
-                    indices_valid = (
-                        len(result.lines) == len(all_sources)
-                        and sorted(line.index for line in result.lines)
-                        == expected_indices
-                    )
-                    if indices_valid:
-                        by_index = {line.index: line.translation for line in result.lines}
-                        batch_translations = [
-                            by_index[index] for index in expected_indices
-                        ]
-                    else:
-                        batch_translations = []
-                    invalid = [
-                        index
-                        for index, translation in enumerate(batch_translations)
-                        if punctuation_only(translation)
-                    ]
-                    if indices_valid and not invalid:
-                        break
-                    if attempt == 1:
-                        if not indices_valid:
-                            raise ValueError(
-                                f"Line indices did not match batch ending at "
-                                f"section {batch[-1][0]}: got "
-                                f"{[line.index for line in result.lines]!r}, expected "
-                                f"{expected_indices!r}"
-                            )
-                        raise ValueError(
-                            f"Punctuation-only translation for batch ending at "
-                            f"section {batch[-1][0]} lines {invalid}: "
-                            f"{batch_translations!r}"
-                        )
-
-                context = result.story_context
-                context_blocks.append((batch[-1][0], context))
-                translations.extend(batch_translations)
-
-                if debug:
-                    assert translation_file is not None and context_file is not None
-                    pointer = 0
-                    for _, section in batch:
-                        section_translations = batch_translations[
-                            pointer:pointer + len(section.texts)
-                        ]
-                        pointer += len(section.texts)
-                        for text, translation in zip(
-                            section.texts, section_translations
-                        ):
-                            translation_file.write(
-                                _translation_pair_block(next_line, text, translation)
-                            )
-                            next_line += 1
-                    translation_file.flush()
-                    context_file.write(
-                        _story_context_block(batch[-1][0], context)
-                    )
-                    context_file.flush()
-
-            summary = _summarize_context(client, context_blocks, summary_template)
-            if debug:
-                assert config.TEXT_DIR.is_dir()
-                (config.TEXT_DIR / "summary.json").write_text(
-                    json.dumps(summary.model_dump(), ensure_ascii=False, indent=2)
-                )
-
-            # Correct forward-pass mistakes using the full-chapter summary.
-            summary_json = json.dumps(summary.model_dump(), ensure_ascii=False)
-            offset = 0
-            for batch_start in range(0, len(numbered_sections), TRANSLATION_BATCH_SIZE):
-                batch = numbered_sections[
-                    batch_start:batch_start + TRANSLATION_BATCH_SIZE
-                ]
-                batch_sources = [text for _, section in batch for text in section.texts]
-                batch_translations = translations[offset:offset + len(batch_sources)]
-
-                verify_lines = [
-                    {"index": index, "text": text, "translation": translation}
-                    for index, (text, translation) in enumerate(
-                        zip(batch_sources, batch_translations)
-                    )
-                ]
-                values = {
-                    "summary": summary_json,
-                    "lines": json.dumps({"lines": verify_lines}, ensure_ascii=False),
-                }
-                prompt = re.sub(
-                    r"\{(summary|lines)\}",
-                    lambda match: values[match.group(1)],
-                    verify_prompt,
-                )
-
-                schema = CorrectionResult.model_json_schema()
-                lines_schema = schema["properties"]["lines"]
-                lines_schema["minItems"] = len(batch_sources)
-                lines_schema["maxItems"] = len(batch_sources)
-
-                for attempt in range(2):
-                    attempt_prompt = prompt
-                    if attempt:
-                        attempt_prompt += "\n\n" + retry_prompt
-                    image_parts = [
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": _image_data_url(section.image)},
-                        }
-                        for _, section in batch
-                    ]
-                    response = client.chat.send(
-                        model=TRANSLATION_MODEL,
-                        messages=[{
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": attempt_prompt},
-                                *image_parts,
-                            ],
-                        }],
-                        provider=OPENROUTER_PROVIDER,
-                        reasoning_effort="low",
-                        presence_penalty=1.5,
-                        top_p=0.95,
-                        response_format=ChatFormatJSONSchemaConfig(
-                            type="json_schema",
-                            json_schema=ChatJSONSchemaConfig(
-                                name="section_verification",
-                                strict=True,
-                                schema_=schema,
-                            ),
-                        ),
-                    )
-                    content = cast(str, response.choices[0].message.content)
-                    result = CorrectionResult.model_validate_json(content)
-                    expected_indices = list(range(len(batch_sources)))
-                    indices_valid = (
-                        len(result.lines) == len(batch_sources)
-                        and sorted(line.index for line in result.lines)
-                        == expected_indices
-                    )
-                    if indices_valid:
-                        by_index = {line.index: line.translation for line in result.lines}
-                        corrected = [by_index[index] for index in expected_indices]
-                    else:
-                        corrected = []
-                    invalid = [
-                        index
-                        for index, translation in enumerate(corrected)
-                        if punctuation_only(translation)
-                    ]
-                    if indices_valid and not invalid:
-                        break
-                    if attempt == 1:
-                        if not indices_valid:
-                            raise ValueError(
-                                f"Verification line indices did not match batch ending "
-                                f"at section {batch[-1][0]}: got "
-                                f"{[line.index for line in result.lines]!r}, expected "
-                                f"{expected_indices!r}"
-                            )
-                        raise ValueError(
-                            f"Punctuation-only verification translation for batch ending "
-                            f"at section {batch[-1][0]} lines {invalid}: {corrected!r}"
-                        )
-
-                translations[offset:offset + len(batch_sources)] = corrected
-                offset += len(batch_sources)
-
-            if debug:
-                verified_file = config.TEXT_DIR / "translation_verified.txt"
-                with verified_file.open("w") as handle:
-                    pointer = 0
-                    for _, section in numbered_sections:
-                        for text in section.texts:
-                            translation = translations[pointer]
-                            pointer += 1
-                            handle.write(
-                                _translation_pair_block(pointer - 1, text, translation)
-                            )
-    finally:
-        if translation_file is not None:
-            translation_file.close()
-        if context_file is not None:
-            context_file.close()
-
-    return translations
+    return translation
