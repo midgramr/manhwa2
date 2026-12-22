@@ -16,13 +16,14 @@ from PIL import Image
 
 from manhwa2 import config
 from manhwa2.config import (
+    LANGUAGE_DETECTION_MODEL,
     LANGUAGE_PROMPT_PATH,
-    OPENROUTER_MODEL,
     OPENROUTER_PROVIDER,
     PROMPT_PATH,
     RETRY_PROMPT_PATH,
     SUMMARY_PROMPT_PATH,
     TRANSLATION_BATCH_SIZE,
+    TRANSLATION_MODEL,
     VERIFY_PROMPT_PATH,
 )
 from manhwa2.helpers import punctuation_only
@@ -57,7 +58,7 @@ def _image_data_url(image: Image.Image) -> str:
 def _request_language(client: OpenRouter, image: Image.Image) -> str:
     """Ask the model for the language of a single bubble crop."""
     response = client.chat.send(
-        model=OPENROUTER_MODEL,
+        model=LANGUAGE_DETECTION_MODEL,
         messages=[{
             "role": "user",
             "content": [
@@ -65,10 +66,8 @@ def _request_language(client: OpenRouter, image: Image.Image) -> str:
                 {"type": "image_url", "image_url": {"url": _image_data_url(image)}},
             ],
         }],
-        presence_penalty=1.5,
-        provider=OPENROUTER_PROVIDER,
-        reasoning_effort="medium",
-        temperature=0.0,
+        provider={"require_parameters": True},
+        reasoning_effort="none",
         response_format=ChatFormatJSONSchemaConfig(
             type="json_schema",
             json_schema=ChatJSONSchemaConfig(
@@ -142,7 +141,7 @@ def _summarize_context(
         json.dumps({"blocks": blocks}, ensure_ascii=False),
     )
     response = client.chat.send(
-        model=OPENROUTER_MODEL,
+        model=TRANSLATION_MODEL,
         messages=[{"role": "user", "content": prompt}],
         provider=OPENROUTER_PROVIDER,
         reasoning_effort="low",
@@ -264,7 +263,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                         for _, section in batch
                     ]
                     response = client.chat.send(
-                        model=OPENROUTER_MODEL,
+                        model=TRANSLATION_MODEL,
                         messages=[{
                             "role": "user",
                             "content": [
@@ -272,11 +271,8 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                                 *image_parts,
                             ],
                         }],
-                        provider=OPENROUTER_PROVIDER,
+                        provider={"require_parameters": True},
                         reasoning_effort="medium",
-                        presence_penalty=1.5,
-                        # temperature=0.3,
-                        top_p=0.95,
                         response_format=ChatFormatJSONSchemaConfig(
                             type="json_schema",
                             json_schema=ChatJSONSchemaConfig(
@@ -397,7 +393,7 @@ def translate_chapter(sections: list[Section], debug: bool = False) -> list[str]
                         for _, section in batch
                     ]
                     response = client.chat.send(
-                        model=OPENROUTER_MODEL,
+                        model=TRANSLATION_MODEL,
                         messages=[{
                             "role": "user",
                             "content": [

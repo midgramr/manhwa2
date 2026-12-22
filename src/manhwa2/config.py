@@ -60,7 +60,7 @@ def apply_model_config(name: str, prefix: str) -> None:
 
 
 # One segmentation model detects bubbles for both sectioning and bubble crops.
-SEG_MODEL = "speech-bubble-seg-manhwa-v3.pt"
+SEG_MODEL = "speech-bubble-seg-manhwa-v2.pt"
 apply_model_config(SEG_MODEL, "SEG")
 
 SECTION_HEIGHT = 1600
@@ -75,7 +75,8 @@ elif torch.backends.mps.is_available():
 else:
     DEVICE = "cpu"
 
-OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+TRANSLATION_MODEL = "meta/muse-spark-1.3"
+LANGUAGE_DETECTION_MODEL = "meta/muse-ember-1.1"
 # Routing prefs shared by every OpenRouter call: only providers that support
 # all request parameters, do not collect prompts, and retain no data (ZDR).
 # Pinned to specific standard endpoints (no fast/priority tiers).
