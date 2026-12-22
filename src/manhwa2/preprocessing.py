@@ -52,7 +52,12 @@ def _crop_span(
 
 def clear_debug_output() -> None:
     """Delete artifacts from a previous debug run so each run starts from a clean dir."""
-    for directory in (config.DEBUG_DIR, config.SECTIONS_DIR):
+    for directory in (
+        config.DETECTIONS_DIR,
+        config.TEXT_DIR,
+        config.SECTIONS_DIR,
+        config.PATCH_DEBUG_DIR,
+    ):
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -119,7 +124,7 @@ def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.
         )[0]
         if debug:
             _save_inference_image(
-                model, image, detections, config.DEBUG_DIR / f"boxes_{index:03d}.png"
+                model, image, detections, config.DETECTIONS_DIR / f"boxes_{index:03d}.png"
             )
         for item in detections:
             box = item["box"]
@@ -183,7 +188,7 @@ def crop_bubbles(
                 model,
                 sections[index],
                 detections,
-                config.DEBUG_DIR / f"segments_{base_index + index:03d}.png",
+                config.DETECTIONS_DIR / f"segments_{base_index + index:03d}.png",
             )
         bubbles = [item for item in detections if item["class"] == config.SEG_BUBBLE_CLASS]
         bubbles.sort(key=lambda item: (item["box"]["y1"], item["box"]["x1"]))
@@ -260,10 +265,16 @@ def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult
     language = detect_language([crop for _, crop, _, _ in candidates[:5]])
 
     selected = [Section(image=section, bubbles=[]) for section in sections]
+    ocr_lines: list[str] = []
     for section_index, crop, points, item in candidates:
         verdict = parse_text(crop, language, points)
         if verdict.is_bubble:
             texts.append(verdict.parsed_text)
             selected[section_index].bubbles.append(item)
+            ocr_lines.append(f"[{section_index:03d}] {verdict.parsed_text}")
+
+    if debug:
+        config.TEXT_DIR.mkdir(parents=True, exist_ok=True)
+        (config.TEXT_DIR / "ocr.txt").write_text("\n".join(ocr_lines))
 
     return ParseResult(texts=texts, sections=selected)

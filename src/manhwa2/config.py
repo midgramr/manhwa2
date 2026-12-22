@@ -13,13 +13,25 @@ FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
 PROMPT_PATH = ROOT / "prompts" / "translate.txt"
 VERIFY_PROMPT_PATH = ROOT / "prompts" / "verify.txt"
 LANGUAGE_PROMPT_PATH = ROOT / "prompts" / "language.txt"
-DATA_DIR = ROOT / "data"
-CROP_DIR = DATA_DIR / "crops"
-DEBUG_DIR = DATA_DIR / "debug"
-SECTIONS_DIR = DATA_DIR / "sections"
-TRAINING_DIR = DATA_DIR / "training"
+DEBUG_DIR = ROOT / "debug"
+DETECTIONS_DIR = DEBUG_DIR / "detections"
+TEXT_DIR = DEBUG_DIR / "text"
+CROP_DIR = DEBUG_DIR / "crops"
+SECTIONS_DIR = DEBUG_DIR / "sections"
+PATCH_DEBUG_DIR = DEBUG_DIR / "patched"
+TRAINING_DIR = ROOT / "training"
 TRAINING_RAW_DIR = TRAINING_DIR / "raw"
-PDF_PATH = DATA_DIR / "chapter.pdf"
+PATCHED_DIR = ROOT / "patched"
+PDF_PATH = PATCHED_DIR / "chapter.pdf"
+
+
+def set_debug_story(story: str) -> None:
+    """Point the debug output dirs at a subdirectory for one story/chapter."""
+    global DETECTIONS_DIR, TEXT_DIR, SECTIONS_DIR, PATCH_DEBUG_DIR
+    DETECTIONS_DIR = DEBUG_DIR / "detections" / story
+    TEXT_DIR = DEBUG_DIR / "text" / story
+    SECTIONS_DIR = DEBUG_DIR / "sections" / story
+    PATCH_DEBUG_DIR = DEBUG_DIR / "patched" / story
 
 
 def apply_model_config(name: str, prefix: str) -> None:
