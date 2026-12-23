@@ -276,7 +276,7 @@ def draw_text(
     canvas.paste(image.convert("RGBA"), (0, 0), reverse_mask)
 
     spans = _row_spans(mask)
-    if any("!" in word for word in words):
+    if len(words) <= 5 and any("!" in word for word in words):
         font_path = BANGERS_FONT_PATH
         largest = _largest_fitting_size(
             image, spans, words, font_path, max(image.size)
