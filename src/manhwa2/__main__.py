@@ -4,7 +4,7 @@ from pathlib import Path
 import typer
 from PIL import Image
 
-from manhwa2.config import DEVICE, PATCHED_DIR, new_debug_run
+from manhwa2.config import DEVICE, CACHE_DIR, new_debug_run
 from manhwa2.drawing import patch_sections, save_html
 from manhwa2.html_parser import chapter_html_name, extract_image_urls, is_supported
 from manhwa2.preprocessing import download_panels, parse_bubbles
@@ -35,10 +35,16 @@ def main(
         help="Only run bubble inference and OCR, save the detections and OCR text to debug/detections and debug/text, then exit.",
     ),
     output: Path = typer.Option(
-        PATCHED_DIR,
+        CACHE_DIR,
         "--output",
         "-o",
         help="Directory to write the translated HTML page to.",
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        is_flag=True,
+        help="Ignore any cached HTML page and regenerate it.",
     ),
 ) -> None:
     """Translate the chapter at URL and save the translated HTML page to the output directory."""
@@ -48,6 +54,13 @@ def main(
     if not is_supported(url):
         typer.echo(f"Unsupported domain: {url}", err=True)
         raise typer.Exit(1)
+
+    html_path = output / chapter_html_name(url)
+    if not overwrite and html_path.exists():
+        if verbose:
+            print("Serving cached page:", html_path)
+        webbrowser.open(html_path.resolve().as_uri())
+        return
 
     urls = extract_image_urls(url)
     if not urls:
@@ -77,7 +90,6 @@ def main(
         print("Patching sections...")
     sections = patch_sections(parsed.sections, translations, debug=debug)
 
-    html_path = output / chapter_html_name(url)
     save_html(sections, html_path)
     webbrowser.open(html_path.resolve().as_uri())
 

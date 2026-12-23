@@ -1,10 +1,11 @@
 """Per-domain chapter naming and image extraction."""
 
+import hashlib
 import importlib
 import pkgutil
 from dataclasses import dataclass
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,24 @@ HOSTS: dict[str, Host] = _discover()
 def normalize_url(url: str) -> str:
     """Add an https:// scheme when the URL has none."""
     return url if "://" in url else f"https://{url}"
+
+
+def canonical_url(url: str) -> str:
+    """Normalize a chapter URL for cache lookup.
+
+    Strips the scheme, ``www.`` prefix, default port, query, trailing slash and
+    fragment so equivalent inputs map to the same chapter.
+    """
+    parsed = urlparse(normalize_url(url))
+    host = parsed.netloc.lower().split("@")[-1].removeprefix("www.")
+    host = host.removesuffix(":80").removesuffix(":443")
+    path = parsed.path.rstrip("/")
+    return urlunparse(("", host, path, "", "", ""))
+
+
+def cache_key(url: str) -> str:
+    """A short stable hash of a chapter URL's canonical form."""
+    return hashlib.sha256(canonical_url(url).encode()).hexdigest()[:16]
 
 
 def host_for(url: str) -> Host | None:

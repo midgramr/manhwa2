@@ -2,7 +2,7 @@
 
 import urllib.request
 
-from manhwa2.hosts import host_for, normalize_url
+from manhwa2.hosts import cache_key, host_for, normalize_url
 
 
 def is_supported(url: str) -> bool:
@@ -11,11 +11,13 @@ def is_supported(url: str) -> bool:
 
 
 def chapter_html_name(url: str) -> str:
-    """The output HTML name for a chapter URL, e.g. The_era_of_the_jobless_1.html."""
+    """The cached output HTML name for a chapter URL, e.g. The_era_of_the_jobless_1-<key>.html."""
     host = host_for(url)
     if host is None:
         raise ValueError(f"Unsupported domain: {url}")
-    return host.html_name(normalize_url(url))
+    name = host.html_name(normalize_url(url))
+    stem = name.removesuffix(".html")
+    return f"{stem}-{cache_key(url)}.html"
 
 
 def extract_image_urls(url: str) -> list[str]:

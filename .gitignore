@@ -1,6 +1,6 @@
 data/
 debug/
-patched/
+cache/
 training/raw
 training/dataset*
 training/runs/

@@ -22,8 +22,8 @@ SECTIONS_DIR = DEBUG_DIR / "sections"
 PATCH_DEBUG_DIR = DEBUG_DIR / "patched"
 TRAINING_DIR = ROOT / "training"
 TRAINING_RAW_DIR = TRAINING_DIR / "raw"
-PATCHED_DIR = ROOT / "patched"
-HTML_PATH = PATCHED_DIR / "chapter.html"
+CACHE_DIR = ROOT / "cache"
+HTML_PATH = CACHE_DIR / "chapter.html"
 
 
 def new_debug_run() -> str:
