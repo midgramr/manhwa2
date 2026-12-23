@@ -13,6 +13,7 @@ from shapely import Polygon
 
 from manhwa2 import config
 from manhwa2.config import (
+    BANGERS_FONT_PATH,
     COVER_SHRINK_FACTOR,
     DEFAULT_FONT_SIZE,
     FONT_PADDING_FACTOR,
@@ -149,17 +150,25 @@ def _fit_font_size(image, spans, words, default=DEFAULT_FONT_SIZE) -> int:
     return min(int(lo), default)
 
 
-def _largest_fitting_font(image, spans, words, max_size) -> int:
+def _largest_fitting_size(image, spans, words, font_path, max_size) -> int:
     """Binary-search the largest font size in [1, max_size] that fits `words`."""
     lo, hi = 1, max_size
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        font = ImageFont.truetype(str(FONT_PATH), mid)
+        font = ImageFont.truetype(str(font_path), mid)
         if _find_first_drawable_y(image, spans, words, font) is not None:
             lo = mid
         else:
             hi = mid - 1
-    return round(lo // FONT_PADDING_FACTOR)
+    return lo
+
+
+def _largest_fitting_font(image, spans, words, max_size) -> int:
+    """Largest fitting font size, adjusted for the default text padding."""
+    return round(
+        _largest_fitting_size(image, spans, words, FONT_PATH, max_size)
+        // FONT_PADDING_FACTOR
+    )
 
 
 def search_default_font_size(
@@ -267,7 +276,16 @@ def draw_text(
     canvas.paste(image.convert("RGBA"), (0, 0), reverse_mask)
 
     spans = _row_spans(mask)
-    font = ImageFont.truetype(str(FONT_PATH), _fit_font_size(image, spans, words, font_size))
+    if any("!" in word for word in words):
+        font_path = BANGERS_FONT_PATH
+        largest = _largest_fitting_size(
+            image, spans, words, font_path, max(image.size)
+        )
+        size = max(1, round(largest * 0.65))
+    else:
+        font_path = FONT_PATH
+        size = _fit_font_size(image, spans, words, font_size)
+    font = ImageFont.truetype(str(font_path), size)
 
     lines = _best_layout(image, spans, text_polygon, words, font)
     if lines is not None:
