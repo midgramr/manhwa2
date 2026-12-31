@@ -16,11 +16,7 @@ def html_name(url: str) -> str:
 
 
 def image_urls(html: str) -> list[str]:
-    """Page images in page order.
-
-    The first page is an ``img.document_img`` carrying ``src``; every following
-    page is a ``div.document_img`` carrying ``data-src``.
-    """
+    """Return the chapter's page image URLs in page order."""
     soup = BeautifulSoup(html, "html.parser")
     urls: list[str] = []
 

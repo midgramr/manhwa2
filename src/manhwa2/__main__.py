@@ -5,10 +5,12 @@ import typer
 from PIL import Image
 
 from manhwa2.config import DEVICE, CACHE_DIR, new_debug_run
-from manhwa2.drawing import patch_sections, save_html
+from manhwa2.drawing import patch_sections
 from manhwa2.html_parser import chapter_html_name, extract_image_urls, is_supported
-from manhwa2.preprocessing import download_panels, parse_bubbles
-from manhwa2.translation import translate_chapter
+from manhwa2.ocr import parse_bubbles
+from manhwa2.presentation import save_html
+from manhwa2.sections import download_panels
+from manhwa2.translate import translate_chapter
 
 app = typer.Typer()
 

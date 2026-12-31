@@ -12,7 +12,7 @@ MODELS_DIR = ROOT / "models"
 MODELS_BIN_DIR = MODELS_DIR / "bin"
 CONFIG_DIR = MODELS_DIR / "configs"
 FONT_PATH = ROOT / "fonts" / "animeace2_reg.ttf"
-BANGERS_FONT_PATH = ROOT / "fonts" / "Bangers-Regular.ttf"
+BOLD_FONT_PATH = ROOT / "fonts" / "animeace2_bld.ttf"
 PROMPT_PATH = ROOT / "prompts" / "translate.txt"
 LANGUAGE_PROMPT_PATH = ROOT / "prompts" / "language.txt"
 DEBUG_DIR = ROOT / "debug"
@@ -28,7 +28,7 @@ HTML_PATH = CACHE_DIR / "chapter.html"
 
 
 def new_debug_run() -> str:
-    """Point the debug output dirs at a fresh, uniquely named run subdirectory."""
+    """Point the debug output dirs at a fresh run subdirectory and return its id."""
     global DETECTIONS_DIR, TEXT_DIR, SECTIONS_DIR, PATCH_DEBUG_DIR
     run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
     DETECTIONS_DIR = DEBUG_DIR / "detections" / run_id
@@ -41,11 +41,8 @@ def new_debug_run() -> str:
 def apply_model_config(name: str, prefix: str) -> None:
     """Set the ``<prefix>_*`` inference globals from ``models/configs/<name>.json``.
 
-    ``name`` is a checkpoint or config name; the config's ``model``, ``conf``,
-    ``iou``, ``imgsz`` and ``bubble_class`` become ``<prefix>_MODEL``,
-    ``<prefix>_CONF``, ``<prefix>_IOU``, ``<prefix>_IMGSZ`` and
-    ``<prefix>_BUBBLE_CLASS``. The JSON is the single source of truth, so a
-    model's inference parameters are never repeated here.
+    The JSON is the single source of truth so a model's parameters are never
+    repeated in code.
     """
     fields = json.loads((CONFIG_DIR / f"{Path(name).stem}.json").read_text())
     module = globals()
@@ -75,9 +72,6 @@ TRANSLATION_MODEL = "meta/muse-spark-1.3"
 LANGUAGE_DETECTION_MODEL = "meta/muse-ember-1.1"
 
 DEFAULT_FONT_SIZE = 24
-# Text is first tried at DEFAULT_FONT_SIZE * FONT_PADDING_FACTOR to leave the
-# bubble some breathing room, then shrunk until it fits without the padding.
-FONT_PADDING_FACTOR = 1
 # Bubble polygons are shrunk towards their centroid: the cover polygon whites
 # out the original text, the smaller text polygon is what translated text is
 # fitted and drawn inside.

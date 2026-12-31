@@ -1,10 +1,7 @@
 """Fitting translated text into bubble masks and rendering the patched pages."""
 
-import base64
 import statistics
-import textwrap
-from io import BytesIO
-from pathlib import Path
+import unicodedata
 
 import numpy as np
 import shapely
@@ -13,16 +10,18 @@ from shapely import Polygon
 
 from manhwa2 import config
 from manhwa2.config import (
-    BANGERS_FONT_PATH,
+    BOLD_FONT_PATH,
     COVER_SHRINK_FACTOR,
     DEFAULT_FONT_SIZE,
-    FONT_PADDING_FACTOR,
     FONT_PATH,
-    HTML_PATH,
     TEXT_SHRINK_FACTOR,
 )
-from manhwa2.helpers import punctuation_only
 from manhwa2.types import Section
+
+
+def punctuation_only(text: str) -> bool:
+    chars = [ch for ch in text if not ch.isspace()]
+    return not chars or all(unicodedata.category(ch)[0] in "PS" for ch in chars)
 
 
 def shrink_polygon(points, factor):
@@ -58,8 +57,8 @@ def _wrap_line(draw, words, start, width, space, font):
 def _place_lines(image, spans, words, font, min_y) -> list[tuple[int, float, list]] | None:
     """Lay `words` out from row `min_y`, wrapping each line to the mask width.
 
-    Returns every line as (y, x, [(word, width), ...]), or None if the words do
-    not fit inside the mask at that offset. Nothing is drawn.
+    Returns each line as (y, x, [(word, width), ...]), or None if they don't
+    fit at that offset. Does not draw.
     """
     draw = ImageDraw.Draw(image)
     height = len(spans)
@@ -106,11 +105,11 @@ def _draw_words(image, lines, font, fill=(0, 0, 0)) -> None:
 
 
 def _best_layout(image, spans, points, words, font) -> list | None:
-    """The layout whose midpoint sits closest to the bubble's inscribed circle.
+    """Return the fitting layout whose midpoint sits closest to the bubble's
+    inscribed circle, or None.
 
-    Bubble masks are star-shaped, so both the fitting offsets and the offsets
-    that centre the text well are scattered: every offset is tried and the
-    cheapest fitting one wins.
+    Bubble masks are star-shaped, so there is no single centred offset; every
+    offset is tried and the cheapest fitting one wins.
     """
     circle = shapely.maximum_inscribed_circle(Polygon(points))
     centre_y = circle.coords[0][1]
@@ -124,7 +123,6 @@ def _best_layout(image, spans, points, words, font) -> list | None:
             continue
 
         mid = (y + lines[-1][0] + line_h) / 2.0
-        # cost = (mid - first_row) ** 2 + (last_row - mid) ** 2
         cost = abs((mid - first_row) - (last_row - mid))
         if cost < best_cost:
             best, best_cost = lines, cost
@@ -132,26 +130,8 @@ def _best_layout(image, spans, points, words, font) -> list | None:
     return best
 
 
-def _fit_font_size(image, spans, words, default=DEFAULT_FONT_SIZE) -> int:
-    """Try `default`. If it doesn't fit with some padding, binary search the largest that can fit."""
-    font = ImageFont.truetype(str(FONT_PATH), round(default * FONT_PADDING_FACTOR))
-    if _find_first_drawable_y(image, spans, words, font) is not None:
-        return default
-
-    lo, hi = 1, round(default // FONT_PADDING_FACTOR)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        font = ImageFont.truetype(str(FONT_PATH), mid)
-        if _find_first_drawable_y(image, spans, words, font) is not None:
-            lo = mid
-        else:
-            hi = mid - 1
-
-    return min(int(lo), default)
-
-
 def _largest_fitting_size(image, spans, words, font_path, max_size) -> int:
-    """Binary-search the largest font size in [1, max_size] that fits `words`."""
+    """Largest font size in [1, max_size] at which `words` fit."""
     lo, hi = 1, max_size
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -163,26 +143,18 @@ def _largest_fitting_size(image, spans, words, font_path, max_size) -> int:
     return lo
 
 
-def _largest_fitting_font(image, spans, words, max_size) -> int:
-    """Largest fitting font size, adjusted for the default text padding."""
-    return round(
-        _largest_fitting_size(image, spans, words, FONT_PATH, max_size)
-        // FONT_PADDING_FACTOR
-    )
-
-
 def search_default_font_size(
     sections: list[Section],
     translations: list[str],
     sample: int = 20,
     max_size: int = 100,
 ) -> int:
-    """Estimate a default font size by sampling the chapter's bubbles.
+    """Estimate a chapter-wide default font size from up to `sample` bubbles
+    spread across it.
 
-    Up to `sample` bubbles are taken evenly across the chapter. Each one is
-    fitted with the largest font size (up to `max_size`) that can hold its
-    translated text; the median of those sizes, scaled by 0.5, becomes the
-    default.
+    Each sampled bubble is sized to the largest font (up to `max_size`) that
+    holds its translation; the median of those sizes is scaled down to leave
+    room for wrap/shrink variation.
     """
     samples: list[tuple[Image.Image, tuple, list[str]]] = []
     pointer = 0
@@ -210,17 +182,15 @@ def search_default_font_size(
 
         mask = Image.new("L", crop.size, 0)
         ImageDraw.Draw(mask).polygon(shrink_polygon(points, TEXT_SHRINK_FACTOR), fill=255)
-        sizes.append(_largest_fitting_font(crop, _row_spans(mask), words, max_size))
+        sizes.append(
+            _largest_fitting_size(crop, _row_spans(mask), words, FONT_PATH, max_size)
+        )
 
     return max(1, int(statistics.median(sizes) * 0.65))
 
 
 def text_color(r, g, b):
-    """Pick black or white text for a background, whichever has more contrast.
-
-    Channels are linearised, weighted by human sensitivity, then run through the
-    WCAG contrast-ratio formula.
-    """
+    """Pick black or white text for a background by WCAG contrast ratio."""
     def lin(c):
         c /= 255
         return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
@@ -254,11 +224,11 @@ def draw_text(
     points: list[tuple[float, float]],
     font_size: int = DEFAULT_FONT_SIZE,
 ) -> Image.Image:
-    """Erase the original text inside `points` and draw `words` in its place.
+    """Erase the original text inside `points` and draw `words` in its place,
+    returning the patched image.
 
     `points` is the bubble polygon in `image` coordinates. `font_size` is the
-    preferred size, shrunk per bubble if it doesn't fit. The y-level is the
-    fitting offset that centres the text on the bubble's inscribed circle.
+    preferred size, shrunk if the text doesn't fit.
     """
     # Two polygons: the larger one whites out the original text, the smaller
     # one is the mask the translated text must stay inside.
@@ -276,15 +246,19 @@ def draw_text(
     canvas.paste(image.convert("RGBA"), (0, 0), reverse_mask)
 
     spans = _row_spans(mask)
-    if len(words) <= 5 and any("!" in word for word in words):
-        font_path = BANGERS_FONT_PATH
+    if any("!" in word for word in words):
+        font_path = BOLD_FONT_PATH
         largest = _largest_fitting_size(
             image, spans, words, font_path, max(image.size)
         )
-        size = max(1, round(largest * 0.65))
+        size = max(1, round(largest * 0.8))
     else:
         font_path = FONT_PATH
-        size = _fit_font_size(image, spans, words, font_size)
+        font = ImageFont.truetype(str(font_path), font_size)
+        if _find_first_drawable_y(image, spans, words, font) is None:
+            size = _largest_fitting_size(image, spans, words, font_path, font_size)
+        else:
+            size = font_size
     font = ImageFont.truetype(str(font_path), size)
 
     lines = _best_layout(image, spans, text_polygon, words, font)
@@ -309,12 +283,12 @@ def _save_patch_debug(
 def patch_sections(
     sections: list[Section], translations: list[str], debug: bool = False
 ) -> list[Image.Image]:
-    """Draw the translated text into each bubble, walking the chapter with a
-    single pointer so bubble and translation order stay aligned.
+    """Draw the translations into the bubbles and return one patched image per
+    section, in order.
 
-    Returns one patched image per section; the caller decides where to save.
-    In debug mode each bubble crop and its patched version are also written to
-    debug/patched, so the fit can be checked without opening the whole HTML page.
+    `translations` must be in the same bubble order `parse_bubbles` returned
+    its texts. In debug mode each bubble crop and its patched version are
+    written to debug/patched for inspection.
     """
     font_size = search_default_font_size(sections, translations)
     pointer = 0
@@ -348,38 +322,3 @@ def patch_sections(
         patched_sections.append(patched)
 
     return patched_sections
-
-
-def save_html(sections: list[Image.Image], path: Path = HTML_PATH) -> None:
-    """Write every patched section into a single HTML page, top to bottom, in order."""
-    if not sections:
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    images = []
-    for section in sections:
-        buffer = BytesIO()
-        section.save(buffer, format="PNG")
-        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-        images.append(f'<img src="data:image/png;base64,{encoded}" alt="">')
-
-    document = textwrap.dedent(
-        f"""\
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{path.stem}</title>
-        <style>
-          body {{ margin: 0; background: #111; }}
-          img {{ display: block; width: 100%; max-width: 900px; margin: 0 auto; }}
-        </style>
-        </head>
-        <body>
-        {"".join(images)}
-        </body>
-        </html>
-        """
-    )
-    path.write_text(document, encoding="utf-8")

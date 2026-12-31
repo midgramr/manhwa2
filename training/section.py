@@ -4,19 +4,23 @@ import typer
 from PIL import Image
 
 from manhwa2.config import TRAINING_RAW_DIR
-from manhwa2.html_parser import chapter_pdf_name, extract_image_urls, is_supported
-from manhwa2.preprocessing import download_panels, section_panel
+from manhwa2.hosts import host_for, normalize_url
+from manhwa2.html_parser import extract_image_urls, is_supported
+from manhwa2.sections import download_panels, section_panel
 
 app = typer.Typer()
 
 
 def _chapter_slug(url: str) -> str:
     """The per-chapter output folder name, e.g. The_era_of_the_jobless_1."""
-    return chapter_pdf_name(url).removesuffix(".pdf")
+    host = host_for(url)
+    if host is None:
+        raise ValueError(f"Unsupported domain: {url}")
+    return host.html_name(normalize_url(url)).removesuffix(".html")
 
 
 def save_raw_sections(urls: list[str], verbose: bool = False) -> None:
-    """Run sectioning for every chapter URL and write the crops under debug/training/raw."""
+    """Section each chapter URL and write its crops under training/raw."""
     for url in urls:
         if not is_supported(url):
             typer.echo(f"Unsupported domain: {url}", err=True)
@@ -54,7 +58,7 @@ def main(
         help="Print progress messages.",
     ),
 ) -> None:
-    """Section the chapters at the given URLs and save raw sections under debug/training/raw."""
+    """Section the chapters at the given URLs and save the crops under training/raw."""
     save_raw_sections(urls, verbose=verbose)
 
 

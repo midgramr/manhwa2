@@ -21,9 +21,9 @@ def main(
     ),
     name: str = typer.Option("speech-bubble-seg", help="Run name under training/runs."),
 ) -> None:
-    """Fine-tune MODEL for 50 epochs at 640px on MPS and write the run to training/runs."""
-    # batch=-1 (auto) is CUDA-only; on MPS Ultralytics falls back to 16, which OOMs
-    # the 18 GB box, so cap at the largest batch that fits the Metal allocator.
+    """Fine-tune the checkpoint for 50 epochs at 640px on MPS and write the run to training/runs."""
+    # batch=-1 (auto) is CUDA-only; on MPS Ultralytics falls back to 16, which
+    # OOMs, so cap at the largest batch that fits the Metal allocator.
     YOLO(str(model)).train(
         data=str(DATASET),
         epochs=50,

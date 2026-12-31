@@ -1,8 +1,4 @@
-"""Model configs, checkpoint downloads, and loading through ultralytics.
-
-``models/configs/*.json`` describes each checkpoint; ``ensure_model`` fetches the
-weights it names, and ``load_model`` loads them through ultralytics once per name.
-"""
+"""Model configs, checkpoint downloads, and cached loading through ultralytics."""
 
 import json
 import shutil
@@ -67,19 +63,11 @@ def load_model_configs(config_dir: Path = CONFIG_DIR) -> dict[str, ModelConfig]:
     return configs
 
 
-def ensure_model(name: str) -> Path:
-    """Fetch models/bin/<name> if missing, using its entry in models/configs/."""
-    cfg = load_model_configs().get(name)
-    if cfg is None:
-        raise FileNotFoundError(f"{name} is missing and no config exists in {CONFIG_DIR}")
-    return fetch(cfg)
-
-
 _MODEL_CACHE: dict[str, YOLO] = {}
 
 
 def load_model(name: str) -> YOLO:
-    """Load models/configs/<name>, fetching weights if absent and caching the instance."""
+    """Load the checkpoint for `name`, fetching it if absent and caching the instance."""
     if name not in _MODEL_CACHE:
         cfg = load_model_configs().get(name)
         if cfg is None:

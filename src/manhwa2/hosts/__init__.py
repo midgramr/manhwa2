@@ -17,10 +17,10 @@ class Host:
 
 
 def _discover() -> dict[str, Host]:
-    """Build the registry from every public module in this package.
+    """Build the host registry from every public module in this package.
 
-    Each module exposes DOMAINS plus html_name/image_urls, so dropping a new
-    file in this directory is all it takes to support a site.
+    Each module exposes DOMAINS plus html_name/image_urls, so adding a file here
+    supports a new site.
     """
     hosts: dict[str, Host] = {}
     for module_info in pkgutil.iter_modules(__path__):
@@ -42,11 +42,7 @@ def normalize_url(url: str) -> str:
 
 
 def canonical_url(url: str) -> str:
-    """Normalize a chapter URL for cache lookup.
-
-    Strips the scheme, ``www.`` prefix, default port, query, trailing slash and
-    fragment so equivalent inputs map to the same chapter.
-    """
+    """Normalize a chapter URL so equivalent inputs map to the same chapter."""
     parsed = urlparse(normalize_url(url))
     host = parsed.netloc.lower().split("@")[-1].removeprefix("www.")
     host = host.removesuffix(":80").removesuffix(":443")
@@ -60,10 +56,7 @@ def cache_key(url: str) -> str:
 
 
 def host_for(url: str) -> Host | None:
-    """The host entry matching a URL's domain or one of its subdomains.
-
-    Accepts bare domains (no scheme) and an optional ``www.`` prefix.
-    """
+    """The host entry matching a URL's domain or one of its subdomains, or None."""
     netloc = urlparse(normalize_url(url)).netloc
     domain = netloc.split("@")[-1].split(":")[0].lower().removeprefix("www.")
     return next(

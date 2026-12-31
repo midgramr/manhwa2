@@ -1,17 +1,14 @@
-"""Turning downloaded panels into sections, bubble crops and parsed text."""
+"""Downloading panels and splitting chapters into bubble-safe sections."""
 
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 
-from ocrmac import ocrmac
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from manhwa2 import config
 from manhwa2.models import load_model
-from manhwa2.translation import detect_language
-from manhwa2.types import BubbleResult, ParseResult, Section
 
 # Pixels from an image edge that count as touching it: a bubble this close to
 # the bottom seam was cut off by the image boundary, not finished.
@@ -62,7 +59,10 @@ def _save_sections(sections: list[Image.Image]) -> None:
 
 
 def _predict(model, images: list[Image.Image], batch: int, **kwargs) -> list:
-    """Run predict in explicit batches; ultralytics puts a whole PIL list in one batch."""
+    """Run predict in explicit batches.
+
+    Required because ultralytics puts a whole list of PIL images into one batch.
+    """
     results = []
     for start in range(0, len(images), batch):
         results.extend(model.predict(images[start : start + batch], **kwargs))
@@ -80,17 +80,11 @@ def _split_panel(image: Image.Image) -> list[Image.Image]:
 
 
 def section_panel(images: list[Image.Image], debug: bool = False) -> list[Image.Image]:
-    """Split a chapter into fixed-height vertical sections without cutting a bubble.
+    """Split a chapter into SECTION_HEIGHT-tall vertical sections, extending cuts
+    so no detected bubble is split in half.
 
-    Each panel is first sliced into SECTION_HEIGHT-tall chunks, and the
-    segmentation model detects bubble bounding boxes in those chunks. The chunks
-    are then treated as one continuous strip: the sweep starts each section at
-    the fixed target height, then extends the cut to the furthest end of every
-    bubble that starts before it, so no bubble is split.
-
-    A bubble running into a chunk's bottom seam is cut off there, so when the
-    cut lands on such a seam it continues into the next chunk, past the rest of
-    that bubble, instead of ending mid-bubble at the seam.
+    If a cut lands near a chunk seam where a bubble ends flush against the seam,
+    the cut continues past that bubble instead of stopping mid-bubble.
     """
     if not images:
         return []
@@ -166,7 +160,8 @@ def crop_bubbles(
     debug: bool = False,
     batch: int = config.MASK_BATCH,
 ) -> list[list[tuple]]:
-    """Run the segmentation model on sections and return bubble detections per section."""
+    """Detect bubbles in each section and return `(box, polygon, confidence)`
+    detections per section, sorted in reading order."""
     model = load_model(config.SEG_MODEL)
     results = _predict(
         model,
@@ -203,82 +198,3 @@ def crop_bubbles(
         bubbles.sort(key=lambda item: (item[0][1], item[0][0]))
         batches.append(bubbles)
     return batches
-
-
-def parse_text(
-    image: Image.Image,
-    language: str,
-    points: list[tuple[float, float]] | None = None,
-) -> BubbleResult:
-    """OCR a bubble crop with Apple's Vision framework and return its verdict and text.
-
-    When `points` is given, pixels outside that text polygon are painted white
-    first, so neighbouring art or bubble edges cannot confuse the OCR model.
-
-    Every recognised line counts, regardless of Vision's confidence; a crop with
-    no text at all is reported as not a bubble.
-    """
-    if points:
-        mask = Image.new("L", image.size, 0)
-        ImageDraw.Draw(mask).polygon(points, fill=255)
-        isolated = Image.new("RGB", image.size, "white")
-        isolated.paste(image.convert("RGB"), mask=mask)
-        image = isolated
-
-    lines = ocrmac.OCR(image, detail=False, language_preference=[language]).recognize()
-    if not lines:
-        enlarged = image.resize((image.width * 3, image.height * 3), Image.LANCZOS)
-        lines = ocrmac.OCR(
-            enlarged, detail=False, language_preference=[language]
-        ).recognize()
-    text = " ".join(lines).strip()
-    return BubbleResult(is_bubble=bool(text), parsed_text=text)
-
-
-def parse_bubbles(images: list[Image.Image], debug: bool = False) -> ParseResult:
-    """Segment the chapter into sections and OCR every bubble without drawing anything.
-
-    Returns the parsed text of every bubble in reading order, plus the Section
-    objects patch_sections consumes: each Section keeps its image and the raw
-    crop_bubbles detections for it.
-
-    In debug mode the bubble inferences and sections are saved as artifacts, but
-    everything else runs as usual, so the returned texts can still be translated
-    without patching.
-    """
-    texts: list[str] = []
-
-    # Segment the whole chapter first, then run the mask model over all
-    # sections; detections stay aligned with the section list.
-    sections = section_panel(images, debug=debug)
-    detections = crop_bubbles(sections, debug=debug)
-
-    # Collect every candidate crop in reading order before OCR, so the language
-    # can be detected from the first five bubbles and reused for the whole chapter.
-    candidates: list[tuple[int, Image.Image, list[tuple[float, float]], tuple]] = []
-    for section_index, section in enumerate(sections):
-        for item in detections[section_index]:
-            box, polygon, _ = item
-            x1, y1, x2, y2 = (float(value) for value in box)
-            crop = section.crop((x1, y1, x2, y2))
-
-            # Bubble mask coordinates are in section space; shift them into crop space
-            points = [(x - x1, y - y1) for x, y in polygon]
-            candidates.append((section_index, crop, points, item))
-
-    language = detect_language([crop for _, crop, _, _ in candidates[:5]])
-
-    selected = [Section(image=section, bubbles=[]) for section in sections]
-    ocr_lines: list[str] = []
-    for section_index, crop, points, item in candidates:
-        verdict = parse_text(crop, language, points)
-        if verdict.is_bubble:
-            texts.append(verdict.parsed_text)
-            selected[section_index].bubbles.append(item)
-            ocr_lines.append(f"[{section_index:03d}] {verdict.parsed_text}")
-
-    if debug:
-        config.TEXT_DIR.mkdir(parents=True, exist_ok=True)
-        (config.TEXT_DIR / "ocr.txt").write_text("\n".join(ocr_lines))
-
-    return ParseResult(texts=texts, sections=selected)
