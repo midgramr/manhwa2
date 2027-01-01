@@ -4,7 +4,7 @@ Translates manhwa chapters from supported hosts and draws the translated text ba
 
 | Before | After |
 | --- | --- |
-| <img src="docs/before.png" width="220" alt="Before"> | <img src="docs/after.png" width="220" alt="After"> |
+| <img src="docs/before.png" width="300" alt="Before"> | <img src="docs/after.png" width="300" alt="After"> |
 
 ## Requirements
 
@@ -27,20 +27,14 @@ The translated chapter opens in your browser and is cached under `cache/`.
 ## How it works
 
 ```mermaid
-flowchart LR
-    subgraph row1[" "]
-        A[Fetch chapter HTML] --> B[Download panels]
-        B --> C[Section into 1600px crops]
-        C --> D[Bubble segmentation]
-    end
-    subgraph row2[" "]
-        E[OCR + language vote] --> F[Translate whole chapter]
-        F --> G[Draw text into bubbles]
-        G --> H[Generate HTML page]
-    end
-    D --> E
-    style row1 fill:none,stroke:none
-    style row2 fill:none,stroke:none
+flowchart TD
+    A[Fetch chapter HTML] --> B[Download panels]
+    B --> C[Section into 1600px crops]
+    C --> D[Bubble segmentation]
+    D --> E[OCR + language vote]
+    E --> F[Translate whole chapter]
+    F --> G[Draw text into bubbles]
+    G --> H[Generate HTML page]
 ```
 
 - **Fetch** — scrape panel image URLs from a supported host.
