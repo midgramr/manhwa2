@@ -2,9 +2,16 @@
 
 Translates manhwa chapters from supported hosts and draws the translated text back into the bubbles, producing a self-contained HTML page you can read in the browser.
 
-| Before | After |
-| --- | --- |
-| <img src="docs/before.png" width="300" alt="Before"> | <img src="docs/after.png" width="300" alt="After"> |
+<table align="center">
+  <tr>
+    <th>Before</th>
+    <th>After</th>
+  </tr>
+  <tr>
+    <td><img src="docs/before.png" width="300" alt="Before"></td>
+    <td><img src="docs/after.png" width="300" alt="After"></td>
+  </tr>
+</table>
 
 ## Requirements
 
