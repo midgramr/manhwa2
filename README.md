@@ -50,7 +50,7 @@ flowchart TD
 - **Translate** — translate the whole chapter in one context-aware request.
 - **Render** — draw the translated text back into the bubbles and output a single HTML page.
 
-Technical deep dive: [link placeholder — blog post to be published]
+Technical deep dive: https://midgramr.github.io/posts/manhwa-translator/
 
 ## Usage
 
